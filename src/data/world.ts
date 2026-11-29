@@ -88,9 +88,9 @@ export const SHOPS: readonly ShopDef[] = [
     preferredSpecialty: 'ops',
   },
   {
-    id: 'gym', name: '健身房', badge: '🥊', area: 'cbd',
+    id: 'gym', name: '击剑私邸', badge: '⚔️', area: 'cbd',
     unlockNetWorth: 1e6, baseCost: 5.5e5, baseIncome: 480,
-    products: ['燃脂团课卡', '女子防身私教', '拳击减压特训', '明星体态定制', 'CBD运动生活馆'],
+    products: ['佩剑体验私享', '名流体态定制', '皇家马术选修', '要员安防顾问', '云顶击剑私邸'],
     synergy: { kind: 'tapShare', label: '点击转化秒伤比例', lv25: 0.008, lv50: 0.018, unit: 'pt' },
     preferredSpecialty: 'ops',
   },

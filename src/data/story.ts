@@ -204,14 +204,14 @@ export const HEROES: readonly HeroDef[] = [
     ['笑面阎王', '十五年'], '一百盒', { chapterGate: [4, 6, 7] },
   ),
   shopHero(
-    'jiangxubai', '江叙白', '温柔学弟', 0x6B9E78, '白切黑的黑客 K', 'cafe',
+    'jiangxubai', '江叙白', '清冷少年', 0x7393B3, '暗夜架构师 K', 'cafe',
     { name: 'K的自动脚本', desc: '后台每秒自动帮你制作点单 +1次/级', kind: 'autoTap', perBond: 1 },
-    ['双标', 'K'], '醉话',
+    ['极寒双标', '暗夜清剿'], '彻夜静守',
   ),
   shopHero(
-    'guye', '顾野', '阳光教练', 0xD96B52, '地下拳台的野狼', 'gym',
-    { name: '热血团魂', desc: '全员帅哥店员每秒产出 +18%/级', kind: 'staffBoost', perBond: 0.18 },
-    ['野狼', '双标'], '念念',
+    'guye', '顾野', '佩剑冠军', 0x4A586E, '将门执剑骑士', 'gym',
+    { name: '执剑护航', desc: '全员帅哥店员每秒产出 +18%/级', kind: 'staffBoost', perBond: 0.18 },
+    ['暗夜执剑', '顶层禁区'], '荣耀与星',
   ),
   shopHero(
     'shenyan', '沈砚', '冷面律师', 0xB8925A, '父亲没打赢的官司', 'law',
@@ -271,7 +271,15 @@ export const READY_VIDEOS: ReadonlySet<string> = new Set<string>([
   'ch06_s01', 'ch06_s02', 'ch06_s03', 'ch06_s04',
   'ch07_s01', 'ch07_s02', 'ch07_s03', 'ch07_s04',
   'ch08_s01', 'ch08_s02', 'ch08_s03', 'ch08_s04',
-  'luyu_b1', 'luyu_b2', 'luyu_b3', 'luyu_ending',
+  'luyu_b1', 'luyu_b2', 'luyu_b3', 'luyu_b4', 'luyu_b5', 'luyu_h1', 'luyu_h2', 'luyu_extra', 'luyu_ending',
+  'jiangxubai_b1', 'jiangxubai_b2', 'jiangxubai_b3', 'jiangxubai_b4', 'jiangxubai_b5', 'jiangxubai_h1', 'jiangxubai_h2', 'jiangxubai_extra', 'jiangxubai_ending',
+  'guye_b1', 'guye_b2', 'guye_b3', 'guye_b4', 'guye_b5', 'guye_h1', 'guye_h2', 'guye_extra', 'guye_ending',
+  'shenyan_b1', 'shenyan_b2', 'shenyan_b3', 'shenyan_b4', 'shenyan_b5', 'shenyan_h1', 'shenyan_h2', 'shenyan_extra', 'shenyan_ending',
+  'qinye_b1', 'qinye_b2', 'qinye_b3', 'qinye_b4', 'qinye_b5', 'qinye_h1', 'qinye_h2', 'qinye_extra', 'qinye_ending',
+  'xuzhiheng_b1', 'xuzhiheng_b2', 'xuzhiheng_b3', 'xuzhiheng_b4', 'xuzhiheng_b5', 'xuzhiheng_h1', 'xuzhiheng_h2', 'xuzhiheng_extra', 'xuzhiheng_ending',
+  'zhouyining_b1', 'zhouyining_b2', 'zhouyining_b3', 'zhouyining_b4', 'zhouyining_b5', 'zhouyining_h1', 'zhouyining_h2', 'zhouyining_extra', 'zhouyining_ending',
+  'huotingchen_b1', 'huotingchen_b2', 'huotingchen_b3', 'huotingchen_b4', 'huotingchen_b5', 'huotingchen_h1', 'huotingchen_h2', 'huotingchen_extra', 'huotingchen_ending',
+  'fujingshen_b1', 'fujingshen_b2', 'fujingshen_b3', 'fujingshen_b4', 'fujingshen_b5', 'fujingshen_h1', 'fujingshen_h2', 'fujingshen_alt',
 ]);
 
 export function isVideoFileReady(id: string): boolean {

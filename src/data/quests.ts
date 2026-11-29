@@ -62,7 +62,7 @@ export const QUESTS: readonly QuestDef[] = [
   q('观看第 3 章砸场反转', { kind: 'chapterWatched', chapter: 3 }, 240, 1.5e5, 3),
 
   // 第 3 章 ~ 第 4 章（立足 CBD 与维权胜诉）
-  q('在 CBD 开启健身房', { kind: 'shop', shop: 'gym', level: 1 }, 240, 2.5e5, 3),
+  q('在 CBD 开启击剑私邸', { kind: 'shop', shop: 'gym', level: 1 }, 240, 2.5e5, 3),
   q('录满大学城团建店员', { kind: 'areaStaff', area: 'campus' }, 240, 3.5e5, 3),
   q('咖啡馆升到 Lv25 激活店员光环', { kind: 'shop', shop: 'cafe', level: 25 }, 260, 5e5, 3),
   q('与顾野升至「心动」', { kind: 'bond', hero: 'guye', level: 2 }, 260, 6e5, 2),
