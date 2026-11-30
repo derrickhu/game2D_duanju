@@ -23,7 +23,7 @@ import {
   type RecipeGrade,
   type SignatureRecipeDef,
 } from '@/data/recipes';
-import { SHOPS, shopById, type ShopId } from '@/data/world';
+import { SHOPS, shopById, shopRecipeSlotMeta, type ShopId } from '@/data/world';
 import { EV } from '@/config/events';
 import { AudioManager } from '@/core/AudioManager';
 import { EventBus } from '@/core/EventBus';
@@ -67,6 +67,7 @@ import {
   whenTextureReady,
 } from '@/utils/assets';
 import { showRecipeRevealModal } from './RecipeRevealModal';
+import { ShopEquipPickerModal } from './ShopEquipPickerModal';
 
 type LabTab = 'craft' | 'codex';
 type SlotKind = 'base' | 'soul' | 'hype';
@@ -90,6 +91,7 @@ const SHORT_BUFF_TAG: Readonly<Record<RecipeBuffKind, string>> = {
 
 export class RecipeLabSheet extends Page {
   private readonly _subBar = new PIXI.Container();
+  private readonly _shopsStrip = new PIXI.Container();
   private readonly _craftWrap = new PIXI.Container();
   private readonly _codexWrap = new PIXI.Container();
   private readonly _codexFilterBar = new PIXI.Container();
@@ -118,9 +120,10 @@ export class RecipeLabSheet extends Page {
   constructor() {
     super('爆品研发');
     this._codexWrap.addChild(this._codexFilterBar, this._codexScroll);
-    this.body.addChild(this._subBar, this._craftWrap, this._codexWrap);
+    this.body.addChild(this._subBar, this._shopsStrip, this._craftWrap, this._codexWrap);
     EventBus.on(EV.recipeChanged, () => { if (this.isOpen) this.rebuild(); });
     EventBus.on(EV.inspirationChanged, () => { if (this.isOpen) this.rebuild(); });
+    EventBus.on(EV.shopChanged, () => { if (this.isOpen) this.rebuild(); });
   }
 
   /** 从产业页点击某家门店的镇店槽直达图鉴挂载 */
@@ -133,8 +136,9 @@ export class RecipeLabSheet extends Page {
     this.open();
   }
 
-  protected override onOpen(): void {
-    watchTextures([...ALL_RECIPE_LAB_TEXTURES], () => {
+   protected override onOpen(): void {
+    const shopIconPaths = Object.values(SHOP_ICONS);
+    watchTextures([...ALL_RECIPE_LAB_TEXTURES, ...shopIconPaths], () => {
       if (this.isOpen) this.rebuild();
     });
     Game.ticker.remove(this._tickFn);
@@ -150,7 +154,9 @@ export class RecipeLabSheet extends Page {
   protected layoutBody(top: number, bottom: number): void {
     this._clocheNode = null;
     this._buildSubBar(top);
-    const bodyTop = top + 58;
+    const stripY = top + 54;
+    const stripH = this._buildOpenShopsStrip(stripY);
+    const bodyTop = stripY + stripH + 10;
     this._craftWrap.visible = this._tab === 'craft';
     this._codexWrap.visible = this._tab === 'codex';
 
@@ -159,6 +165,159 @@ export class RecipeLabSheet extends Page {
     } else {
       this._buildCodexList(bodyTop, bottom);
     }
+  }
+
+  /** 顶部常驻「已开业门店镇店展架」：一眼看清哪家店挂了哪道菜、哪家空缺，点击任意门店直接可视化换菜 */
+  private _buildOpenShopsStrip(y: number): number {
+    for (const c of this._shopsStrip.removeChildren()) c.destroy({ children: true });
+    const W = Game.logicWidth;
+    const fullW = W - PAGE_PAD * 2;
+    const save = GameState.save;
+    const openShops = SHOPS.filter((s) => (save.shops[s.id] ?? 0) > 0);
+    const stripH = 92;
+
+    this._shopsStrip.position.set(PAGE_PAD, y);
+    this._shopsStrip.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, fullW, stripH, 20, {
+      fill: 0xFFF8EB,
+      borderColor: 0xDFB870,
+      borderWidth: 1.8,
+    }));
+
+    const equippedCount = openShops.filter((s) => {
+      const k = save.equippedRecipes?.[s.id];
+      return Boolean(k && (save.discoveredRecipes?.[k] ?? 0) > 0);
+    }).length;
+
+    // 左侧铭牌标题栏
+    const tagBg = new PIXI.Graphics()
+      .beginFill(0xFCEBD2, 1)
+      .lineStyle(1.4, 0xE2BC76, 1)
+      .drawRoundedRect(10, 10, 96, stripH - 20, 14)
+      .endFill();
+    const tagT1 = makeText('产业供应', 16, COLORS.ink, true);
+    tagT1.anchor.set(0.5);
+    tagT1.position.set(58, 31);
+    const tagT2 = makeText(
+      openShops.length > 0 ? `已配 ${equippedCount}/${openShops.length}` : '暂无开业',
+      14,
+      equippedCount < openShops.length ? COLORS.roseDeep : COLORS.mint,
+      true,
+    );
+    tagT2.anchor.set(0.5);
+    tagT2.position.set(58, 57);
+    this._shopsStrip.addChild(tagBg, tagT1, tagT2);
+
+    if (openShops.length === 0) {
+      const emptyHint = makeText('先在「产业」开启首家门店，即可在此一键选菜镇店！', 16, COLORS.inkSoft, true);
+      emptyHint.anchor.set(0, 0.5);
+      emptyHint.position.set(122, stripH / 2);
+      this._shopsStrip.addChild(emptyHint);
+      return stripH;
+    }
+
+    // 右侧横向门店展位（支持横向滑动，最多 10 家门店全清晰可见）
+    const slotAreaX = 116;
+    const slotAreaW = fullW - slotAreaX - 10;
+    const tileW = 104;
+    const tileH = 74;
+    const tileGap = 8;
+
+    const rowContainer = new PIXI.Container();
+    const rowMask = new PIXI.Graphics()
+      .beginFill(0xFFFFFF, 1)
+      .drawRoundedRect(slotAreaX, 6, slotAreaW, stripH - 12, 14)
+      .endFill();
+    rowContainer.position.set(slotAreaX, 9);
+    rowContainer.mask = rowMask;
+    this._shopsStrip.addChild(rowMask, rowContainer);
+
+    const content = new PIXI.Container();
+    rowContainer.addChild(content);
+
+    let dragMoved = false;
+    openShops.forEach((shop, idx) => {
+      const eqKey = save.equippedRecipes?.[shop.id];
+      const eqLv = eqKey ? (save.discoveredRecipes?.[eqKey] ?? 0) : 0;
+      const hasDish = Boolean(eqKey && eqLv > 0);
+      const isTarget = this._targetShopForEquip === shop.id;
+
+      const tile = new PIXI.Container();
+      tile.position.set(idx * (tileW + tileGap), 0);
+      tile.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, tileW, tileH, 15, {
+        fill: hasDish ? 0xFFFDF9 : 0xFFF1EC,
+        borderColor: isTarget || !hasDish ? COLORS.rose : 0xDFC188,
+        borderWidth: isTarget || !hasDish ? 2.0 : 1.5,
+      }));
+
+      const sIco = makeStickerSprite(SHOP_ICONS[shop.id], 42, 42, true);
+      sIco.position.set(32, 27);
+      tile.addChild(sIco);
+
+      // 右上角：已挂载爆品缩略图 或 醒目「+空缺」角标
+      if (hasDish && eqKey) {
+        const dRing = new PIXI.Graphics()
+          .lineStyle(1.8, COLORS.rose, 1)
+          .beginFill(0xFFFDF8, 1)
+          .drawCircle(tileW - 23, 23, 18)
+          .endFill();
+        const dIco = makeStickerSprite(recipeIconPath(eqKey), 30, 30, true);
+        dIco.position.set(tileW - 23, 23);
+        tile.addChild(dRing, dIco);
+      } else {
+        const emptyBadge = new PIXI.Graphics()
+          .beginFill(COLORS.rose, 1)
+          .drawRoundedRect(tileW - 48, 7, 42, 22, 11)
+          .endFill();
+        const emptyTxt = makeText('+空缺', 13, 0xFFFFFF, true);
+        emptyTxt.anchor.set(0.5);
+        emptyTxt.position.set(tileW - 27, 18);
+        tile.addChild(emptyBadge, emptyTxt);
+      }
+
+      const sName = makeText(shop.name.slice(0, 4), 14, hasDish ? COLORS.ink : COLORS.roseDeep, true);
+      sName.anchor.set(0.5);
+      sName.position.set(tileW / 2, tileH - 14);
+      tile.addChild(sName);
+
+      tile.eventMode = 'static';
+      tile.cursor = 'pointer';
+      tile.on('pointertap', () => {
+        if (dragMoved) return;
+        AudioManager.play('ui_click');
+        ShopEquipPickerModal.pickRecipeForShop(shop.id, () => {
+          this._tab = 'craft';
+          this.rebuild();
+        });
+      });
+      content.addChild(tile);
+    });
+
+    const totalContentW = openShops.length * (tileW + tileGap) - tileGap;
+    if (totalContentW > slotAreaW) {
+      const minX = slotAreaW - totalContentW;
+      let dragging = false;
+      let startX = 0;
+      let originX = 0;
+      rowContainer.eventMode = 'static';
+      rowContainer.hitArea = new PIXI.Rectangle(0, 0, slotAreaW, tileH);
+      rowContainer.on('pointerdown', (e: PIXI.FederatedPointerEvent) => {
+        dragging = true;
+        dragMoved = false;
+        startX = e.global.x / Game.scale;
+        originX = content.x;
+      });
+      rowContainer.on('globalpointermove', (e: PIXI.FederatedPointerEvent) => {
+        if (!dragging) return;
+        const dx = e.global.x / Game.scale - startX;
+        if (Math.abs(dx) > 6) dragMoved = true;
+        content.x = Math.max(minX, Math.min(0, originX + dx));
+      });
+      const stop = (): void => { dragging = false; };
+      rowContainer.on('pointerup', stop);
+      rowContainer.on('pointerupoutside', stop);
+    }
+
+    return stripH;
   }
 
   private _buildSubBar(top: number): void {
@@ -238,26 +397,25 @@ export class RecipeLabSheet extends Page {
   private _buildCraftBench(top: number, bottom: number): void {
     for (const c of this._craftWrap.removeChildren()) c.destroy({ children: true });
     const W = Game.logicWidth;
-    const save = GameState.save;
     const fullW = W - PAGE_PAD * 2;
     const availH = bottom - top;
 
-    const dockH = 132;
+    const dockH = 122;
     const dockY = bottom - dockH;
-    const catBarH = 56;
-    const stageH = Math.max(292, Math.min(378, Math.round(availH * 0.285)));
+    const catBarH = 52;
+    const stageH = Math.max(264, Math.min(336, Math.round(availH * 0.295)));
 
     // 1. 高定阳光大理石研发工坊舞台（背景插画 + 手札线索条 + 三食材瓷盘 + 成品揭晓圆台）
     this._buildAtelierStage(PAGE_PAD, top, fullW, stageH);
 
     // 2. 三步骤图文切换栏（带当前已选小图）
-    const catY = top + stageH + 12;
+    const catY = top + stageH + 10;
     this._buildCategoryBar(PAGE_PAD, catY, fullW, catBarH);
 
     // 3. 3×2 大尺寸食材插画展示柜（自适应铺满中间区域，告别大块留白）
-    const gridTop = catY + catBarH + 12;
-    const gridBottom = dockY - 12;
-    this._buildIngredientShowcase(PAGE_PAD, gridTop, fullW, Math.max(280, gridBottom - gridTop));
+    const gridTop = catY + catBarH + 10;
+    const gridBottom = dockY - 10;
+    this._buildIngredientShowcase(PAGE_PAD, gridTop, fullW, Math.max(260, gridBottom - gridTop));
 
     // 4. 底部开炉操作舱
     this._buildCraftDock(PAGE_PAD, dockY, fullW, dockH);
@@ -742,9 +900,9 @@ export class RecipeLabSheet extends Page {
     const canCraft = (save.inspiration ?? 0) >= 1 && knownLv < 5;
     const craftBtn = new Button({
       width: 500,
-      height: 68,
+      height: 62,
       variant: 'rose',
-      fontSize: 23,
+      fontSize: 22,
       label: knownLv >= 5
         ? '该配方已臻满阶 Lv.5'
         : (save.inspiration ?? 0) >= 1
@@ -753,7 +911,7 @@ export class RecipeLabSheet extends Page {
       onTap: () => this._doCraft(),
     });
     craftBtn.setEnabled(canCraft);
-    craftBtn.position.set(x + w / 2, y + 84);
+    craftBtn.position.set(x + w / 2, y + 79);
     this._craftWrap.addChild(craftBtn);
   }
 
@@ -818,32 +976,27 @@ export class RecipeLabSheet extends Page {
     );
     const sigSolved = SIGNATURE_RECIPES.length - undiscoveredSigs.length;
 
-    // 1. 顶部典藏进度总览卡
-    const headerH = 78;
-    const headerCard = drawCreamCard(new PIXI.Graphics(), PAGE_PAD, top, fullW, headerH, 20, {
-      fill: 0xFFF7EA, borderColor: 0xDFB870, borderWidth: 2,
+    // 1. 顶部精炼图鉴总览条
+    const headerH = 58;
+    const headerCard = drawCreamCard(new PIXI.Graphics(), PAGE_PAD, top, fullW, headerH, 18, {
+      fill: 0xFFF7EA, borderColor: 0xDFB870, borderWidth: 1.8,
     });
-    const bookIco = makeStickerSprite(RECIPE_LAB_ASSETS.notebook, 56, 56, true);
-    bookIco.position.set(PAGE_PAD + 42, top + headerH / 2);
+    const bookIco = makeStickerSprite(RECIPE_LAB_ASSETS.notebook, 44, 44, true);
+    bookIco.position.set(PAGE_PAD + 34, top + headerH / 2);
 
-    const headLine1 = this._targetShopForEquip
-      ? `正在为「${shopById(this._targetShopForEquip).name}」挑选镇店之宝`
-      : `传世名品破译 ${sigSolved}/${SIGNATURE_RECIPES.length}  ·  已研配方共 ${discoveredList.length} 款`;
-    const hTxt1 = makeText(headLine1, 19, COLORS.ink, true);
-    hTxt1.position.set(PAGE_PAD + 82, top + 14);
-
-    const hTxt2 = makeText(
-      `✦ 图鉴收集永久帝国总收益 +${Math.round(buffs.collectionEmpireBonus * 100)}%（每款镇店再享客单 +15%）`,
-      15,
-      COLORS.roseDeep,
+    const hTxt1 = makeText(
+      `传世名品 ${sigSolved}/${SIGNATURE_RECIPES.length}  ·  帝国总收益 +${Math.round(buffs.collectionEmpireBonus * 100)}%`,
+      18,
+      COLORS.ink,
       true,
     );
-    hTxt2.position.set(PAGE_PAD + 82, top + 45);
-    if (hTxt2.width > fullW - 96) hTxt2.scale.set((fullW - 96) / hTxt2.width);
-    this._codexFilterBar.addChild(headerCard, bookIco, hTxt1, hTxt2);
+    hTxt1.anchor.set(0, 0.5);
+    hTxt1.position.set(PAGE_PAD + 66, top + headerH / 2);
+    if (hTxt1.width > fullW - 84) hTxt1.scale.set((fullW - 84) / hTxt1.width);
+    this._codexFilterBar.addChild(headerCard, bookIco, hTxt1);
 
     // 2. 筛选标签行
-    const filterY = top + headerH + 10;
+    const filterY = top + headerH + 8;
     const filterH = 42;
     const filters: [CodexFilter, string][] = [
       ['all', `全部典藏 (${discoveredList.length + undiscoveredSigs.length})`],
@@ -923,7 +1076,6 @@ export class RecipeLabSheet extends Page {
   }
 
   private _buildDiscoveredCodexCard(rec: ResolvedRecipe, fullW: number, cardH: number): PIXI.Container {
-    const save = GameState.save;
     const row = new PIXI.Container();
     const equippedShopId = this._findEquippedShop(rec.comboKey);
 
@@ -963,53 +1115,51 @@ export class RecipeLabSheet extends Page {
     lvTxt.position.set(boxX + boxSz - 27, boxY + boxSz - 12);
     row.addChild(gBadge, gTxt, lvPill, lvTxt);
 
-    // 中部：菜名 + 三食材小图标配方条 + 镇店加成 + 当前挂载门店
+    // 中部：大号菜名 + 纯视觉三食材圆章链 + 核心增益胶囊（去冗余碎字）
     const midX = 152;
-    const midMaxW = fullW - midX - 186;
+    const rightColW = 192;
+    const midMaxW = fullW - midX - rightColW - 8;
 
     const nameTxt = makeText(rec.name, 22, COLORS.ink, true);
-    nameTxt.position.set(midX, 16);
+    nameTxt.position.set(midX, 18);
     if (nameTxt.width > midMaxW) nameTxt.scale.set(midMaxW / nameTxt.width);
     row.addChild(nameTxt);
 
     const triple = findIngredients(rec.comboKey);
     if (triple) {
       triple.forEach((ing, idx) => {
-        const ix = midX + idx * 116;
-        const iy = 62;
-        const chipBg = new PIXI.Graphics()
-          .beginFill(0xFAF0DF, 0.95)
-          .lineStyle(1.2, 0xE5C78E, 0.9)
-          .drawRoundedRect(ix, iy - 15, 110, 30, 15)
+        const cx = midX + 22 + idx * 62;
+        const cy = 74;
+        const ring = new PIXI.Graphics()
+          .lineStyle(1.6, 0xE2C184, 0.95)
+          .beginFill(0xFFFDF8, 0.98)
+          .drawCircle(cx, cy, 22)
           .endFill();
-        const ic = makeStickerSprite(ingredientIconPath(ing.id), 24, 24, true);
-        ic.position.set(ix + 16, iy);
-        const shortName = ing.name.slice(0, 4);
-        const it = makeText(shortName, 13, COLORS.inkSoft, true);
-        it.anchor.set(0, 0.5);
-        it.position.set(ix + 30, iy);
-        row.addChild(chipBg, ic, it);
+        const ic = makeStickerSprite(ingredientIconPath(ing.id), 36, 36, true);
+        ic.position.set(cx, cy);
+        row.addChild(ring, ic);
+
+        if (idx < 2) {
+          const plus = makeText('+', 16, COLORS.goldDeep, true);
+          plus.anchor.set(0.5);
+          plus.position.set(cx + 31, cy - 1);
+          row.addChild(plus);
+        }
       });
     }
 
-    const buffTxt = makeNumText(`✦ ${formatRecipeBuff(rec)} · 客单 +15%`, 17, COLORS.goldDeep);
-    buffTxt.position.set(midX, 86);
-    if (buffTxt.width > midMaxW) buffTxt.scale.set(midMaxW / buffTxt.width);
-    row.addChild(buffTxt);
-
-    if (equippedShopId) {
-      const shopIco = makeStickerSprite(SHOP_ICONS[equippedShopId], 28, 28, true);
-      shopIco.position.set(midX + 14, 126);
-      const eqTxt = makeText(`镇守中：${shopById(equippedShopId).name}`, 16, COLORS.mint, true);
-      eqTxt.anchor.set(0, 0.5);
-      eqTxt.position.set(midX + 32, 126);
-      row.addChild(shopIco, eqTxt);
-    } else {
-      const eqTxt = makeText('状态：待挂载至开业门店', 15, COLORS.inkSoft, true);
-      eqTxt.anchor.set(0, 0.5);
-      eqTxt.position.set(midX, 126);
-      row.addChild(eqTxt);
+    const buffPillBg = new PIXI.Graphics()
+      .beginFill(0xFDF0DA, 0.95)
+      .lineStyle(1.2, 0xE4BE74, 0.9)
+      .drawRoundedRect(midX, 108, Math.min(midMaxW, 276), 32, 16)
+      .endFill();
+    const buffTxt = makeNumText(`✦ ${formatRecipeBuff(rec)} · 客单+15%`, 16, COLORS.goldDeep);
+    buffTxt.anchor.set(0, 0.5);
+    buffTxt.position.set(midX + 12, 124);
+    if (buffTxt.width > Math.min(midMaxW, 276) - 24) {
+      buffTxt.scale.set((Math.min(midMaxW, 276) - 24) / buffTxt.width);
     }
+    row.addChild(buffPillBg, buffTxt);
 
     // 点击卡片左侧大图也可再次打开精美成品揭晓卡细看
     dishFrame.eventMode = 'static';
@@ -1025,23 +1175,63 @@ export class RecipeLabSheet extends Page {
       });
     });
 
-    const btn = new Button({
-      width: 162,
-      height: 54,
-      variant: equippedShopId ? 'gold' : 'rose',
-      fontSize: 18,
-      label: this._targetShopForEquip
-        ? `挂至${shopById(this._targetShopForEquip).name}`
-        : equippedShopId
-          ? '更换门店'
-          : '镇店挂载',
-      onTap: () => {
+    // 右侧：显眼门店视觉铭牌 + 可视化选店按钮（彻底告别盲目轮换）
+    const rightCenterX = fullW - rightColW / 2 - 6;
+    if (equippedShopId) {
+      const roleMeta = shopRecipeSlotMeta(equippedShopId);
+      const shopTag = new PIXI.Container();
+      shopTag.position.set(rightCenterX - 84, 18);
+      shopTag.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, 168, 56, 16, {
+        fill: 0xFFF4E4,
+        borderColor: COLORS.rose,
+        borderWidth: 2.0,
+      }));
+      const sIco = makeStickerSprite(SHOP_ICONS[equippedShopId], 42, 42, true);
+      sIco.position.set(28, 28);
+      const sTop = makeText(roleMeta.roleTag, 13, COLORS.roseDeep, true);
+      sTop.position.set(54, 8);
+      const sName = makeText(shopById(equippedShopId).name, 17, COLORS.ink, true);
+      sName.position.set(54, 28);
+      if (sName.width > 106) sName.scale.set(106 / sName.width);
+      shopTag.addChild(sIco, sTop, sName);
+      shopTag.eventMode = 'static';
+      shopTag.cursor = 'pointer';
+      shopTag.on('pointertap', () => {
         if (this._codexScroll.dragging) return;
         this._pickShopToEquip(rec);
-      },
-    });
-    btn.position.set(fullW - 96, cardH / 2);
-    row.addChild(btn);
+      });
+      row.addChild(shopTag);
+
+      const btn = new Button({
+        width: 168,
+        height: 48,
+        variant: 'gold',
+        fontSize: 18,
+        label: '更换门店',
+        onTap: () => {
+          if (this._codexScroll.dragging) return;
+          this._pickShopToEquip(rec);
+        },
+      });
+      btn.position.set(rightCenterX, 112);
+      row.addChild(btn);
+    } else {
+      const btn = new Button({
+        width: 168,
+        height: 58,
+        variant: 'rose',
+        fontSize: 19,
+        label: this._targetShopForEquip
+          ? `挂至${shopById(this._targetShopForEquip).name}`
+          : '✦ 选店挂载',
+        onTap: () => {
+          if (this._codexScroll.dragging) return;
+          this._pickShopToEquip(rec);
+        },
+      });
+      btn.position.set(rightCenterX, cardH / 2);
+      row.addChild(btn);
+    }
 
     return row;
   }
@@ -1129,16 +1319,6 @@ export class RecipeLabSheet extends Page {
       return;
     }
 
-    const curShopId = this._findEquippedShop(rec.comboKey);
-    const unequipped = [...openShops].reverse().find((s) => !save.equippedRecipes[s.id]);
-    let target = unequipped;
-    if (!target) {
-      const curIdx = curShopId ? openShops.findIndex((s) => s.id === curShopId) : -1;
-      target = openShops[(curIdx + 1) % openShops.length];
-    }
-
-    GameState.equipShopRecipe(target.id, rec.comboKey);
-    AudioManager.play('upgrade');
-    ToastManager.show(`✦ 「${rec.name}」已镇守「${target.name}」（再次点击可切换门店）`, 'success');
+    ShopEquipPickerModal.pickShopForRecipe(rec.comboKey);
   }
 }

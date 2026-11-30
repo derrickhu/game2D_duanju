@@ -16,19 +16,25 @@ import {
   shopBuildingPath,
 } from '@/data/art';
 import { heroForShop } from '@/data/story';
-import { STAFF, staffById } from '@/data/staff';
-import { AREAS, SHOPS, shopProductAt, type ShopDef, type ShopId } from '@/data/world';
+import { staffById } from '@/data/staff';
+import { AREAS, SHOPS, shopProductAt, shopRecipeSlotMeta, type ShopDef, type ShopId } from '@/data/world';
+import { EV } from '@/config/events';
 import { AudioManager } from '@/core/AudioManager';
+import { EventBus } from '@/core/EventBus';
 import { Game } from '@/core/Game';
 import { OverlayManager } from '@/core/OverlayManager';
 import { ToastManager } from '@/core/ToastManager';
 import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
+import { shopManagerMultiplier } from '@/sim/dispatchSim';
 import { areaCrownMultiplier, resolveShopBuyCount, shopIncomeIn, shopUpgradeCostIn } from '@/sim/economy';
 import { formatMoney } from '@/sim/format';
 import { resolveRecipe } from '@/sim/recipeSim';
 import { effectiveBond, isShopUnlocked } from '@/sim/unlocks';
 import { BusinessBattleModal } from './BusinessBattleModal';
+import { ShopEquipPickerModal } from './ShopEquipPickerModal';
+import { ShopInteriorPage } from './ShopInteriorPage';
+import { StaffPickerModal, buildStaffBustAvatar } from './StaffPickerModal';
 import { Button } from '@/ui/Button';
 import { BuyModeBar } from '@/ui/BuyModeBar';
 import { drawDiamondStar } from '@/ui/EditorialIcons';
@@ -52,9 +58,9 @@ type ViewMode = 'map' | 'list';
 
 const MAP_ASPECT = 2000 / 900;
 const CARD_W = 704;
-const CARD_H = 186;
+const CARD_H = 204;
 const CARD_GAP = 16;
-const DOCK_H = 188;
+const DOCK_H = 212;
 
 interface LandmarkEntry {
   id: ShopId;
@@ -124,13 +130,26 @@ export class ShopMap extends PIXI.Container {
   private _velY = 0;
 
   private readonly _tickFn = (): void => this._tick();
-  private readonly _onOpenRecipe?: (shopId: ShopId) => void;
-  private readonly _onOpenManagers?: () => void;
+  private readonly _onOpenRecipe?: (shopId?: ShopId) => void;
+  private readonly _onOpenStaff?: () => void;
+  private readonly _interiorPage: ShopInteriorPage;
 
-  constructor(onOpenRecipe?: (shopId: ShopId) => void, onOpenManagers?: () => void) {
+  constructor(onOpenRecipe?: (shopId?: ShopId) => void, onOpenStaff?: () => void) {
     super();
     this._onOpenRecipe = onOpenRecipe;
-    this._onOpenManagers = onOpenManagers;
+    this._onOpenStaff = onOpenStaff;
+    this._interiorPage = new ShopInteriorPage({
+      onGoCraft: () => {
+        this._interiorPage.close(true);
+        this.close(true);
+        this._onOpenRecipe?.(this._selected);
+      },
+      onGoHire: () => {
+        this._interiorPage.close(true);
+        this.close(true);
+        this._onOpenStaff?.();
+      },
+    });
     this.visible = false;
     this._bgLayer.eventMode = 'static';
 
@@ -154,6 +173,17 @@ export class ShopMap extends PIXI.Container {
       this._headerLayer,
     );
     OverlayManager.container.addChild(this);
+
+    const refreshIfOpen = (): void => {
+      if (this._isOpen) this.rebuild();
+    };
+    EventBus.on(EV.recipeChanged, refreshIfOpen);
+    EventBus.on(EV.dispatchChanged, refreshIfOpen);
+  }
+
+  openShopInterior(shopId: ShopId): void {
+    this._selected = shopId;
+    this._interiorPage.openShop(shopId);
   }
 
   get isOpen(): boolean {
@@ -572,6 +602,16 @@ export class ShopMap extends PIXI.Container {
         bldgWrap.addChild(badge);
       }
 
+      // 已委任驻店店长的开业建筑：屋檐左上悬浮圆形店长半身徽章
+      const mgrMapId = level > 0 ? save.shopManagers?.[shop.id] : undefined;
+      if (mgrMapId && (save.staff[mgrMapId] ?? 0) > 0) {
+        const mgrDef = staffById(mgrMapId);
+        const match = mgrDef.specialty === shop.preferredSpecialty;
+        const mBadge = buildStaffBustAvatar(mgrMapId, 38, match ? COLORS.rose : 0xDFB870, true);
+        mBadge.position.set(-Math.round(spot.size * 0.34), -Math.round(spot.size * 0.52));
+        bldgWrap.addChild(mBadge);
+      }
+
       root.addChild(bldgWrap);
 
       // 3. 干净克制的底座铭牌（白瓷底统一视觉，减少大面积红底色块喧宾夺主）
@@ -621,6 +661,8 @@ export class ShopMap extends PIXI.Container {
         this._selected = shop.id;
         if (readyNew && wasSelected) {
           this._buy(shop.id);
+        } else if (level > 0 && wasSelected) {
+          this._interiorPage.openShop(shop.id);
         } else {
           this.rebuild();
           this._focusOnShop(shop.id, true);
@@ -743,31 +785,33 @@ export class ShopMap extends PIXI.Container {
     );
     card.addChild(bgSkin);
 
-    // 左侧：建筑微缩沙盘底座框 (164 × 140)
+    // 左侧：建筑微缩沙盘底座框（已开业门店点击可直接进店实景！）
     const bx = 14;
     const by = 13;
     const bw = 164;
     const bh = DOCK_H - 26;
+    const pedestalWrap = new PIXI.Container();
+    pedestalWrap.position.set(bx, by);
     const pedestalBg = new PIXI.Graphics()
-      .lineStyle(1.6, 0xE2C38F, 0.95)
+      .lineStyle(level > 0 ? 2.0 : 1.6, level > 0 ? COLORS.rose : 0xE2C38F, 0.95)
       .beginFill(0xF8EBD4, 0.95)
-      .drawRoundedRect(bx, by, bw, bh, 18)
+      .drawRoundedRect(0, 0, bw, bh, 18)
       .endFill();
-    card.addChild(pedestalBg);
+    pedestalWrap.addChild(pedestalBg);
 
-    const miniBldg = makeStickerSprite(shopBuildingPath(shop.id), bw - 14, bh - 10, true);
-    miniBldg.position.set(bx + bw / 2, by + bh / 2 + 2);
+    const miniBldg = makeStickerSprite(shopBuildingPath(shop.id), bw - 14, bh - (level > 0 ? 28 : 10), true);
+    miniBldg.position.set(bw / 2, (bh - (level > 0 ? 18 : 0)) / 2);
     if (!unlocked) {
       applyGray(miniBldg);
       miniBldg.alpha = 0.65;
     }
-    card.addChild(miniBldg);
+    pedestalWrap.addChild(miniBldg);
 
     const hero = heroForShop(shop.id);
     if (hero) {
       const met = effectiveBond(save, hero.id) > 0;
-      const hx = bx + 25;
-      const hy = by + 25;
+      const hx = 25;
+      const hy = 25;
       const ring = new PIXI.Graphics()
         .lineStyle(2.2, met ? COLORS.rose : 0xD2BFA6, 1)
         .beginFill(0xFFFDF8, 1)
@@ -783,24 +827,43 @@ export class ShopMap extends PIXI.Container {
       const hMask = new PIXI.Graphics().beginFill(0xFFFFFF).drawCircle(hx, hy, 17).endFill();
       face.mask = hMask;
       showFigure(face, heroPortraitPath(hero.id), 35, 35);
-      card.addChild(ring, hMask, face);
+      pedestalWrap.addChild(ring, hMask, face);
     }
 
-    // 右侧：店名、招牌、秒伤与直达升级按钮
-    const rx = 196;
-    const rw = dockW - 20 - rx;
+    if (level > 0) {
+      const enterRibbon = new PIXI.Graphics()
+        .beginFill(0xC85A48, 0.95)
+        .drawRoundedRect(10, bh - 30, bw - 20, 24, 12)
+        .endFill();
+      const enterTxt = makeText('✦ 点击巡店实景', 14, 0xFFFDF8, true);
+      enterTxt.anchor.set(0.5);
+      enterTxt.position.set(bw / 2, bh - 18);
+      pedestalWrap.addChild(enterRibbon, enterTxt);
+
+      pedestalWrap.eventMode = 'static';
+      pedestalWrap.cursor = 'pointer';
+      pedestalWrap.on('pointertap', () => {
+        AudioManager.play('ui_click');
+        this._interiorPage.openShop(shop.id);
+      });
+    }
+    card.addChild(pedestalWrap);
+
+    // 右侧：店名、招牌、秒伤、可视化双装备槽位与进店/升级双按钮
+    const rx = 192;
+    const rw = dockW - 18 - rx;
 
     const areaName = AREAS.find((a) => a.id === shop.area)?.name ?? '';
     const titleStr = level > 0 ? `${shop.name} · ${shopProductAt(shop, level)}` : `${shop.name} · ${areaName}`;
-    const nameTxt = makeText(titleStr, 24, COLORS.ink, true);
-    nameTxt.position.set(rx, 14);
-    if (nameTxt.width > rw - 106) nameTxt.scale.set((rw - 106) / nameTxt.width);
+    const nameTxt = makeText(titleStr, 23, COLORS.ink, true);
+    nameTxt.position.set(rx, 13);
+    if (nameTxt.width > rw - 98) nameTxt.scale.set((rw - 98) / nameTxt.width);
     card.addChild(nameTxt);
 
     if (unlocked) {
       const lvTxt = makeText(level > 0 ? `Lv.${level}` : '待开业', 20, level > 0 ? COLORS.mint : COLORS.roseDeep, true);
       lvTxt.anchor.set(1, 0);
-      lvTxt.position.set(rx + rw, 17);
+      lvTxt.position.set(rx + rw, 15);
       card.addChild(lvTxt);
 
       const count = resolveShopBuyCount(save, shop.id, save.buyMode);
@@ -809,106 +872,167 @@ export class ShopMap extends PIXI.Container {
       const incStr = level > 0
         ? `+¥${formatMoney(curInc)}/秒  →  +¥${formatMoney(nextInc)}`
         : `开业秒伤  +¥${formatMoney(nextInc)}/秒`;
-      const incNode = makeNumText(incStr, 22, 0xB8731E);
-      incNode.position.set(rx, 46);
+      const incNode = makeNumText(incStr, 21, 0xB8731E);
+      incNode.position.set(rx, 43);
       if (incNode.width > rw) incNode.scale.set(rw / incNode.width);
       card.addChild(incNode);
 
       if (level > 0) {
-        // 已开业门店：展示可点击的「镇店爆品」与「驻店店长」双槽位快捷签
+        // 已开业门店：高颜值可视化「镇店爆品（美食原画）」+「驻店店长（圆框半身像）」双卡槽
         const eqKey = save.equippedRecipes?.[shop.id];
         const eqLv = eqKey ? (save.discoveredRecipes?.[eqKey] ?? 0) : 0;
         const eqRec = eqKey && eqLv > 0 ? resolveRecipe(eqKey, eqLv) : null;
         const mgrId = save.shopManagers?.[shop.id];
         const mgrDef = mgrId && (save.staff[mgrId] ?? 0) > 0 ? staffById(mgrId) : null;
+        const mgrMult = shopManagerMultiplier(save, shop.id);
 
-        const chipGap = 8;
+        const chipGap = 10;
         const chipW = Math.floor((rw - chipGap) / 2);
-        const chipH = 32;
-        const chipY = 82;
+        const chipH = 54;
+        const chipY = 76;
 
-        const buildSlotChip = (
-          x: number,
-          label: string,
-          active: boolean,
-          onTap?: () => void,
-          iconPath?: string,
-        ): void => {
-          const ch = new PIXI.Container();
-          ch.position.set(x, chipY);
-          ch.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, chipW, chipH, 16, {
-            fill: active ? 0xFFF4E4 : 0xFFFDF8,
-            borderColor: active ? COLORS.rose : 0xDFB870,
-            borderWidth: 1.6,
-          }));
-          const padLeft = iconPath ? 30 : 0;
-          if (iconPath) {
-            const ic = makeStickerSprite(iconPath, 26, 26, true);
-            ic.position.set(18, chipH / 2);
-            ch.addChild(ic);
-          }
-          const t = makeText(label, 15, active ? COLORS.roseDeep : COLORS.inkSoft, true);
-          t.anchor.set(0.5);
-          t.position.set(padLeft * 0.5 + chipW / 2, chipH / 2);
-          const maxTW = chipW - 16 - padLeft;
-          if (t.width > maxTW) t.scale.set(maxTW / t.width);
-          ch.addChild(t);
-          if (onTap) {
-            ch.eventMode = 'static';
-            ch.cursor = 'pointer';
-            ch.on('pointertap', () => {
-              AudioManager.play('ui_click');
-              onTap();
-            });
-          }
-          card.addChild(ch);
-        };
+        // 左卡槽：镇店招牌 / 贵宾茶歇（随业态自动适配世界观称谓）
+        const roleMeta = shopRecipeSlotMeta(shop.id);
+        const dishSlot = new PIXI.Container();
+        dishSlot.position.set(rx, chipY);
+        dishSlot.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, chipW, chipH, 16, {
+          fill: eqRec ? 0xFFF4E4 : 0xFFFDF8,
+          borderColor: eqRec ? COLORS.rose : 0xDFB870,
+          borderWidth: eqRec ? 2.0 : 1.6,
+        }));
+        const dIconBg = new PIXI.Graphics()
+          .lineStyle(1.4, eqRec ? COLORS.rose : 0xE2C692, 0.9)
+          .beginFill(0xFFFDF9, 1)
+          .drawRoundedRect(7, 6, 42, 42, 12)
+          .endFill();
+        dishSlot.addChild(dIconBg);
+        const dIcon = makeStickerSprite(eqRec ? recipeIconPath(eqRec.comboKey) : ICONS.sideLab, 36, 36, true);
+        dIcon.position.set(28, 27);
+        if (!eqRec) dIcon.alpha = 0.72;
+        dishSlot.addChild(dIcon);
 
-        buildSlotChip(
-          rx,
-          eqRec ? `镇店:${eqRec.name}` : '+ 挂载镇店爆品',
+        const dTitle = makeText(eqRec ? eqRec.name : roleMeta.emptyTitle, 15, eqRec ? COLORS.ink : COLORS.roseDeep, true);
+        dTitle.position.set(56, 8);
+        if (dTitle.width > chipW - 64) dTitle.scale.set((chipW - 64) / dTitle.width);
+        const dSub = makeText(
+          eqRec ? `${eqRec.grade}级 · ${roleMeta.roleTag}` : roleMeta.isCulinary ? '挑选招牌甜点上架' : '高定下午茶招待名流',
+          14,
+          eqRec ? COLORS.roseDeep : COLORS.inkSoft,
           Boolean(eqRec),
-          () => {
+        );
+        dSub.position.set(56, 29);
+        if (dSub.width > chipW - 64) dSub.scale.set((chipW - 64) / dSub.width);
+        dishSlot.addChild(dTitle, dSub);
+        dishSlot.eventMode = 'static';
+        dishSlot.cursor = 'pointer';
+        dishSlot.on('pointertap', () => {
+          AudioManager.play('ui_click');
+          ShopEquipPickerModal.pickRecipeForShop(shop.id, () => {
             this.close(true);
             this._onOpenRecipe?.(shop.id);
-          },
-          eqRec ? recipeIconPath(eqRec.comboKey) : undefined,
-        );
-        buildSlotChip(rx + chipW + chipGap, mgrDef ? `✦ 店长:${mgrDef.name}` : '+ 委任驻店店长', Boolean(mgrDef), () => {
-          const hasAnyStaff = STAFF.some((s) => (save.staff[s.id] ?? 0) > 0);
-          if (!hasAnyStaff) {
-            ToastManager.show('先去「店员」录用一位精英店员即可委任店长！');
-            return;
-          }
-          this.close(true);
-          this._onOpenManagers?.();
+          });
         });
+        card.addChild(dishSlot);
+
+        // 右卡槽：驻店店长
+        const mgrSlot = new PIXI.Container();
+        mgrSlot.position.set(rx + chipW + chipGap, chipY);
+        mgrSlot.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, chipW, chipH, 16, {
+          fill: mgrDef ? 0xFFF4E4 : 0xFFFDF8,
+          borderColor: mgrDef ? COLORS.rose : 0xDFB870,
+          borderWidth: mgrDef ? 2.0 : 1.6,
+        }));
+        if (mgrDef && mgrId) {
+          const bust = buildStaffBustAvatar(
+            mgrId,
+            42,
+            mgrDef.specialty === shop.preferredSpecialty ? COLORS.rose : 0xDFB870,
+            true,
+          );
+          bust.position.set(28, 27);
+          mgrSlot.addChild(bust);
+        } else {
+          const mBg = new PIXI.Graphics()
+            .lineStyle(1.4, 0xE2C692, 0.9)
+            .beginFill(0xFFFDF9, 1)
+            .drawCircle(28, 27, 21)
+            .endFill();
+          const mIcon = makeStickerSprite(ICONS.staff, 32, 32, true);
+          mIcon.position.set(28, 27);
+          mIcon.alpha = 0.72;
+          mgrSlot.addChild(mBg, mIcon);
+        }
+        const mTitle = makeText(mgrDef ? mgrDef.name : '+ 委任店长', 15, mgrDef ? COLORS.ink : COLORS.roseDeep, true);
+        mTitle.position.set(56, 8);
+        if (mTitle.width > chipW - 64) mTitle.scale.set((chipW - 64) / mTitle.width);
+        const mSubStr = mgrDef
+          ? `${mgrDef.specialty === shop.preferredSpecialty ? '✦共振' : '驻店'} +${Math.round((mgrMult - 1) * 100)}%`
+          : '选派精英进店';
+        const mSub = makeText(mSubStr, 14, mgrDef ? COLORS.mint : COLORS.inkSoft, Boolean(mgrDef));
+        mSub.position.set(56, 29);
+        if (mSub.width > chipW - 64) mSub.scale.set((chipW - 64) / mSub.width);
+        mgrSlot.addChild(mTitle, mSub);
+        mgrSlot.eventMode = 'static';
+        mgrSlot.cursor = 'pointer';
+        mgrSlot.on('pointertap', () => {
+          AudioManager.play('ui_click');
+          StaffPickerModal.pickManagerForShop(shop.id, () => {
+            this.close(true);
+            this._onOpenStaff?.();
+          });
+        });
+        card.addChild(mgrSlot);
       } else {
         const synNode = makeText(synergyShort(shop, level), 15, level >= 25 ? COLORS.mint : COLORS.inkSoft, true);
-        synNode.position.set(rx, 86);
+        synNode.position.set(rx, 92);
         if (synNode.width > rw) synNode.scale.set(rw / synNode.width);
         card.addChild(synNode);
       }
 
       const cost = shopUpgradeCostIn(save, shop.id, level, count);
-      const btnLabel = level === 0
-        ? `新店开业 · ¥${formatMoney(cost)}`
-        : count > 1
-          ? `连升+${count} · ¥${formatMoney(cost)}`
-          : `一键升级 · ¥${formatMoney(cost)}`;
+      if (level > 0) {
+        const enterW = 148;
+        const upgW = rw - enterW - 10;
+        const enterBtn = new Button({
+          width: enterW,
+          height: 50,
+          variant: 'rose',
+          fontSize: 19,
+          label: '进店经营',
+          onTap: () => this._interiorPage.openShop(shop.id),
+        });
+        enterBtn.position.set(rx + enterW / 2, DOCK_H - 36);
+        card.addChild(enterBtn);
 
-      const btn = new Button({
-        width: rw,
-        height: 48,
-        variant: level === 0 ? 'rose' : 'mint',
-        fontSize: 20,
-        label: btnLabel,
-        onTap: () => this._buy(shop.id),
-      });
-      btn.setEnabled(save.money >= cost);
-      btn.position.set(rx + rw / 2, DOCK_H - 34);
-      card.addChild(btn);
-      this._mapActionBtn = btn;
+        const btnLabel = count > 1
+          ? `连升+${count} · ¥${formatMoney(cost)}`
+          : `升级 · ¥${formatMoney(cost)}`;
+        const btn = new Button({
+          width: upgW,
+          height: 50,
+          variant: 'mint',
+          fontSize: 19,
+          label: btnLabel,
+          onTap: () => this._buy(shop.id),
+        });
+        btn.setEnabled(save.money >= cost);
+        btn.position.set(rx + enterW + 10 + upgW / 2, DOCK_H - 36);
+        card.addChild(btn);
+        this._mapActionBtn = btn;
+      } else {
+        const btn = new Button({
+          width: rw,
+          height: 50,
+          variant: 'rose',
+          fontSize: 20,
+          label: `新店开业 · ¥${formatMoney(cost)}`,
+          onTap: () => this._buy(shop.id),
+        });
+        btn.setEnabled(save.money >= cost);
+        btn.position.set(rx + rw / 2, DOCK_H - 36);
+        card.addChild(btn);
+        this._mapActionBtn = btn;
+      }
     } else {
       const needTxt = makeText(`解锁门槛：身价达到 ¥${formatMoney(shop.unlockNetWorth)}`, 18, COLORS.inkSoft, true);
       needTxt.position.set(rx, 54);
@@ -1030,8 +1154,9 @@ export class ShopMap extends PIXI.Container {
     const eqListRec = eqListKey && eqListLv > 0 ? resolveRecipe(eqListKey, eqListLv) : null;
 
     const areaName = AREAS.find((a) => a.id === shop.area)?.name ?? '';
+    const listRoleMeta = shopRecipeSlotMeta(shop.id);
     const tagStr = eqListRec
-      ? `镇店 · ${eqListRec.name}`
+      ? `${listRoleMeta.roleTag} · ${eqListRec.name}`
       : level > 0
         ? `招牌 · ${shopProductAt(shop, level)}`
         : `${areaName}`;
@@ -1059,23 +1184,43 @@ export class ShopMap extends PIXI.Container {
       card.addChild(rRing, rIco);
     }
 
+    if (level > 0) {
+      const enterBadge = new PIXI.Graphics()
+        .beginFill(0xC85A48, 0.92)
+        .drawRoundedRect(px + pw - 96, py + 10, 86, 26, 13)
+        .endFill();
+      const enterBadgeTxt = makeText('✦ 进店实景', 14, 0xFFFDF8, true);
+      enterBadgeTxt.anchor.set(0.5);
+      enterBadgeTxt.position.set(px + pw - 53, py + 23);
+      card.addChild(enterBadge, enterBadgeTxt);
+
+      photoBg.eventMode = 'static';
+      photoBg.cursor = 'pointer';
+      photoBg.on('pointertap', () => {
+        if (this._listScroll.dragging) return;
+        AudioManager.play('ui_click');
+        this._selected = shop.id;
+        this._interiorPage.openShop(shop.id);
+      });
+    }
+
     if (!unlocked) {
       const lockIco = makeStickerSprite(ICONS.lock, 48, 48, true);
       lockIco.position.set(px + pw / 2, py + ph / 2 - 4);
       card.addChild(lockIco);
     }
 
-    const rx = 328;
-    const rw = CARD_W - 22 - rx;
+    const rx = 324;
+    const rw = CARD_W - 20 - rx;
 
-    const nameTxt = makeText(shop.name, 26, COLORS.ink, true);
-    nameTxt.position.set(rx, 18);
+    const nameTxt = makeText(shop.name, 25, COLORS.ink, true);
+    nameTxt.position.set(rx, 15);
     card.addChild(nameTxt);
 
     if (unlocked) {
       const lvTxt = makeText(level > 0 ? `Lv.${level}` : '新店待开业', 20, level > 0 ? COLORS.mint : COLORS.roseDeep, true);
       lvTxt.anchor.set(1, 0);
-      lvTxt.position.set(rx + rw, 23);
+      lvTxt.position.set(rx + rw, 19);
       card.addChild(lvTxt);
 
       const count = resolveShopBuyCount(save, shop.id, save.buyMode);
@@ -1083,39 +1228,147 @@ export class ShopMap extends PIXI.Container {
       const nextInc = shopIncomeIn(save, shop.id, level + count);
       const displayInc = level > 0 ? curInc : nextInc;
 
-      const incNum = makeNumText(`+¥${formatMoney(displayInc)}/秒`, 28, 0xB8731E);
-      incNum.position.set(rx, 54);
+      const incNum = makeNumText(`+¥${formatMoney(displayInc)}/秒`, 26, 0xB8731E);
+      incNum.position.set(rx, 48);
       if (incNum.width > rw) incNum.scale.set(rw / incNum.width);
       card.addChild(incNum);
 
-      const synTxt = makeText(synergyShort(shop, level), 15, level >= 25 ? COLORS.mint : COLORS.inkSoft, true);
-      synTxt.position.set(rx, 92);
-      if (synTxt.width > rw) synTxt.scale.set(rw / synTxt.width);
-      card.addChild(synTxt);
+      if (level > 0) {
+        const mgrId = save.shopManagers?.[shop.id];
+        const mgrDef = mgrId && (save.staff[mgrId] ?? 0) > 0 ? staffById(mgrId) : null;
+        const pGap = 8;
+        const pW = Math.floor((rw - pGap) / 2);
+        const pH = 40;
+        const pY = 86;
+
+        // 列表卡快捷槽1：镇店招牌 / 贵宾茶歇
+        const dPill = new PIXI.Container();
+        dPill.position.set(rx, pY);
+        dPill.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, pW, pH, 14, {
+          fill: eqListRec ? 0xFFF4E4 : 0xFFFDF8,
+          borderColor: eqListRec ? COLORS.rose : 0xDFB870,
+          borderWidth: 1.6,
+        }));
+        const dIc = makeStickerSprite(eqListRec ? recipeIconPath(eqListRec.comboKey) : ICONS.sideLab, 30, 30, true);
+        dIc.position.set(22, pH / 2);
+        if (!eqListRec) dIc.alpha = 0.72;
+        const dLb = makeText(
+          eqListRec ? eqListRec.name : `+ ${listRoleMeta.roleTag}`,
+          14,
+          eqListRec ? COLORS.roseDeep : COLORS.inkSoft,
+          true,
+        );
+        dLb.position.set(42, 10);
+        if (dLb.width > pW - 48) dLb.scale.set((pW - 48) / dLb.width);
+        dPill.addChild(dIc, dLb);
+        dPill.eventMode = 'static';
+        dPill.cursor = 'pointer';
+        dPill.on('pointertap', () => {
+          if (this._listScroll.dragging) return;
+          AudioManager.play('ui_click');
+          ShopEquipPickerModal.pickRecipeForShop(shop.id, () => {
+            this.close(true);
+            this._onOpenRecipe?.(shop.id);
+          });
+        });
+        card.addChild(dPill);
+
+        // 列表卡快捷槽2：驻店店长
+        const mPill = new PIXI.Container();
+        mPill.position.set(rx + pW + pGap, pY);
+        mPill.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, pW, pH, 14, {
+          fill: mgrDef ? 0xFFF4E4 : 0xFFFDF8,
+          borderColor: mgrDef ? COLORS.rose : 0xDFB870,
+          borderWidth: 1.6,
+        }));
+        if (mgrDef && mgrId) {
+          const av = buildStaffBustAvatar(mgrId, 30, COLORS.rose, true);
+          av.position.set(22, pH / 2);
+          mPill.addChild(av);
+        } else {
+          const avIc = makeStickerSprite(ICONS.staff, 28, 28, true);
+          avIc.position.set(22, pH / 2);
+          avIc.alpha = 0.72;
+          mPill.addChild(avIc);
+        }
+        const mLb = makeText(mgrDef ? `店长:${mgrDef.name}` : '+ 派店长', 14, mgrDef ? COLORS.roseDeep : COLORS.inkSoft, true);
+        mLb.position.set(42, 10);
+        if (mLb.width > pW - 48) mLb.scale.set((pW - 48) / mLb.width);
+        mPill.addChild(mLb);
+        mPill.eventMode = 'static';
+        mPill.cursor = 'pointer';
+        mPill.on('pointertap', () => {
+          if (this._listScroll.dragging) return;
+          AudioManager.play('ui_click');
+          StaffPickerModal.pickManagerForShop(shop.id, () => {
+            this.close(true);
+            this._onOpenStaff?.();
+          });
+        });
+        card.addChild(mPill);
+      } else {
+        const synTxt = makeText(synergyShort(shop, level), 15, level >= 25 ? COLORS.mint : COLORS.inkSoft, true);
+        synTxt.position.set(rx, 92);
+        if (synTxt.width > rw) synTxt.scale.set(rw / synTxt.width);
+        card.addChild(synTxt);
+      }
 
       const cost = shopUpgradeCostIn(save, shop.id, level, count);
-      const btnLabel = level === 0
-        ? `新店开业 · ¥${formatMoney(cost)}`
-        : count > 1
-          ? `连升+${count} · ¥${formatMoney(cost)}`
-          : `一键升级 · ¥${formatMoney(cost)}`;
+      if (level > 0) {
+        const enterW = 114;
+        const upgW = rw - enterW - 8;
+        const enterBtn = new Button({
+          width: enterW,
+          height: 50,
+          variant: 'rose',
+          fontSize: 18,
+          label: '进店经营',
+          onTap: () => {
+            if (this._listScroll.dragging) return;
+            this._selected = shop.id;
+            this._interiorPage.openShop(shop.id);
+          },
+        });
+        enterBtn.position.set(rx + enterW / 2, CARD_H - 37);
+        card.addChild(enterBtn);
 
-      const btn = new Button({
-        width: rw,
-        height: 54,
-        variant: level === 0 ? 'rose' : 'mint',
-        fontSize: 20,
-        label: btnLabel,
-        onTap: () => {
-          if (this._listScroll.dragging) return;
-          this._selected = shop.id;
-          this._buy(shop.id);
-        },
-      });
-      btn.setEnabled(save.money >= cost);
-      btn.position.set(rx + rw / 2, CARD_H - 39);
-      card.addChild(btn);
-      this._cardButtons.set(shop.id, btn);
+        const btnLabel = count > 1
+          ? `连升+${count} · ¥${formatMoney(cost)}`
+          : `升级 · ¥${formatMoney(cost)}`;
+        const btn = new Button({
+          width: upgW,
+          height: 50,
+          variant: 'mint',
+          fontSize: 19,
+          label: btnLabel,
+          onTap: () => {
+            if (this._listScroll.dragging) return;
+            this._selected = shop.id;
+            this._buy(shop.id);
+          },
+        });
+        btn.setEnabled(save.money >= cost);
+        btn.position.set(rx + enterW + 8 + upgW / 2, CARD_H - 37);
+        card.addChild(btn);
+        this._cardButtons.set(shop.id, btn);
+      } else {
+        const btn = new Button({
+          width: rw,
+          height: 50,
+          variant: 'rose',
+          fontSize: 20,
+          label: `新店开业 · ¥${formatMoney(cost)}`,
+          onTap: () => {
+            if (this._listScroll.dragging) return;
+            this._selected = shop.id;
+            this._buy(shop.id);
+          },
+        });
+        btn.setEnabled(save.money >= cost);
+        btn.position.set(rx + rw / 2, CARD_H - 37);
+        card.addChild(btn);
+        this._cardButtons.set(shop.id, btn);
+      }
     } else {
       const needTxt = makeText(`解锁条件：身价达 ¥${formatMoney(shop.unlockNetWorth)}`, 18, COLORS.inkSoft, true);
       needTxt.position.set(rx, 60);

@@ -5,12 +5,14 @@
  * - ★3 解锁「日常拍立得」，★5 解锁「专属私藏」，字号加大、彻底移除廉价系统 Emoji！
  */
 import * as PIXI from 'pixi.js';
-import { ICONS, UI_SLICES, staffFigurePath } from '@/data/art';
+import { ICONS, SHOP_ICONS, UI_SLICES, staffFigurePath } from '@/data/art';
 import { MAX_STAR, STAFF_BALANCE } from '@/data/balance';
 import { SPECIALTY_META, STAFF, type StaffDef, type StaffId } from '@/data/staff';
 import { AREAS, SHOPS, shopById, type AreaId } from '@/data/world';
 import { assignedShopOfStaff, isStaffOnDispatch } from '@/sim/dispatchSim';
+import { EV } from '@/config/events';
 import { AudioManager } from '@/core/AudioManager';
+import { EventBus } from '@/core/EventBus';
 import { Game } from '@/core/Game';
 import { OverlayManager } from '@/core/OverlayManager';
 import { ToastManager } from '@/core/ToastManager';
@@ -37,6 +39,7 @@ import {
 } from '@/ui/theme';
 import { applyGray, gameTexture, isTextureReady, whenTextureReady } from '@/utils/assets';
 import { HirePopup } from './HirePopup';
+import { StaffPickerModal } from './StaffPickerModal';
 import { StaffPolaroidModal } from './StaffPolaroidModal';
 
 const TOP_H = 58;
@@ -84,6 +87,9 @@ export class StaffSheet extends PIXI.Container {
     this._bgLayer.eventMode = 'static';
     this.addChild(this._bgLayer, this._top, this._tabs, this._team, this._grid);
     OverlayManager.container.addChild(this);
+    EventBus.on(EV.dispatchChanged, () => {
+      if (this._isOpen) this.rebuild();
+    });
   }
 
   get isOpen(): boolean {
@@ -365,16 +371,40 @@ export class StaffSheet extends PIXI.Container {
       if (hired) {
         const mgrShop = assignedShopOfStaff(save, s.id);
         const onDisp = isStaffOnDispatch(save, s.id);
-        const stateStr = onDisp ? '外勤中' : mgrShop ? `驻:${shopById(mgrShop).name}` : '';
-        if (stateStr) {
+        if (onDisp || mgrShop) {
+          const stWrap = new PIXI.Container();
+          stWrap.position.set(20, 80);
+          const stateStr = onDisp ? '外勤执行中' : `驻守:${shopById(mgrShop!).name}`;
+          const stTxt = makeText(stateStr, 14, onDisp ? COLORS.mint : COLORS.roseDeep, true);
+          const pw = Math.min(w - 40, Math.round(stTxt.width + 44));
           const stBg = new PIXI.Graphics()
-            .beginFill(0xFFF9EC, 0.95)
-            .lineStyle(1.3, 0xDFB870)
-            .drawRoundedRect(20, 80, Math.min(132, stateStr.length * 16 + 22), 24, 12)
+            .beginFill(onDisp ? 0xECFAF0 : 0xFFF4E6, 0.96)
+            .lineStyle(1.4, onDisp ? COLORS.mint : COLORS.rose, 0.92)
+            .drawRoundedRect(0, 0, pw, 28, 14)
             .endFill();
-          const stTxt = makeText(stateStr, 15, COLORS.goldDeep, true);
-          stTxt.position.set(30, 82);
-          card.addChild(stBg, stTxt);
+          const stIco = makeStickerSprite(
+            onDisp ? ICONS.sideDispatch : SHOP_ICONS[mgrShop!],
+            22,
+            22,
+            true,
+          );
+          stIco.position.set(16, 14);
+          stTxt.anchor.set(0, 0.5);
+          stTxt.position.set(30, 14);
+          if (stTxt.width > pw - 38) stTxt.scale.set((pw - 38) / stTxt.width);
+          stWrap.addChild(stBg, stIco, stTxt);
+          stWrap.eventMode = 'static';
+          stWrap.cursor = 'pointer';
+          stWrap.on('pointertap', () => {
+            AudioManager.play('ui_click');
+            if (onDisp) {
+              this.close(true);
+              this._onOpenDispatch?.();
+            } else if (mgrShop) {
+              StaffPickerModal.pickManagerForShop(mgrShop);
+            }
+          });
+          card.addChild(stWrap);
         }
       }
     }

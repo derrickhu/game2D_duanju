@@ -22,6 +22,7 @@ import { Button } from '@/ui/Button';
 import {
   COLORS,
   drawCreamCard,
+  makeNumText,
   makeOrnatePanel,
   makeRibbonHeader,
   makeStickerSprite,
@@ -131,14 +132,19 @@ class DecisionModalClass extends PIXI.Container {
         y: cardsStartY,
         w: cw - 68,
         h: rowH,
+        iconPath: ICONS.questStar,
         tag: '方案一 · 稳健公关',
         rateText: '成功率 100%',
         rateColor: COLORS.mint,
         bgFill: 0xFFFDF9,
         borderColor: 0xDFB870,
         label: opt0.label,
-        reqLine: '零风险稳妥处置，保住品牌口碑与基础进账',
-        rewardLine: `稳拿 +¥${formatMoney(cash0)} · 玫瑰+${opt0.roses} · 灵感+${opt0.inspiration ?? 1}`,
+        reqLine: '零风险稳妥处置 · 稳保品牌口碑',
+        rewards: [
+          { icon: ICONS.coins, val: `+¥${formatMoney(cash0)}` },
+          { icon: ICONS.currencyRose, val: `+${opt0.roses}` },
+          { icon: ICONS.sideLab, val: `+${opt0.inspiration ?? 1}` },
+        ],
         btnVariant: 'mint',
         btnText: '稳妥执行',
         onTap: () => handleChoose(0),
@@ -147,32 +153,42 @@ class DecisionModalClass extends PIXI.Container {
         y: cardsStartY + rowH + rowGap,
         w: cw - 68,
         h: rowH,
-        tag: '方案二 · 实力检定反击',
-        rateText: `当前胜率 ${pct1}%`,
+        iconPath: ICONS.staff,
+        tag: '方案二 · 实力反击',
+        rateText: `胜率 ${pct1}%`,
         rateColor: pct1 >= 80 ? COLORS.mint : COLORS.goldDeep,
         bgFill: 0xFFF9EC,
         borderColor: 0xE2A94B,
         label: opt1.label,
-        reqLine: `${opt1.reqDesc}（当前已达 ${checkInfo.currentVal}/${opt1.targetVal}）`,
-        rewardLine: `大成赢取 +¥${formatMoney(cash1)} · 玫瑰+${opt1.roses} · 灵感+${opt1.inspiration}`,
+        reqLine: `${opt1.reqDesc}（进度 ${checkInfo.currentVal}/${opt1.targetVal}）`,
+        rewards: [
+          { icon: ICONS.coins, val: `+¥${formatMoney(cash1)}` },
+          { icon: ICONS.currencyRose, val: `+${opt1.roses}` },
+          { icon: ICONS.sideLab, val: `+${opt1.inspiration}` },
+        ],
         btnVariant: 'gold',
-        btnText: '亮实力反击',
+        btnText: '实力反击',
         onTap: () => handleChoose(1),
       }),
       this._buildOptionCard({
         y: cardsStartY + (rowH + rowGap) * 2,
         w: cw - 68,
         h: rowH,
-        tag: '方案三 · 资本豪赌掀桌',
-        rateText: `博弈胜率 ${pct2}%`,
+        iconPath: ICONS.sideStock,
+        tag: '方案三 · 资本掀桌',
+        rateText: `胜率 ${pct2}%`,
         rateColor: COLORS.roseDeep,
         bgFill: 0xFFF3EE,
         borderColor: COLORS.rose,
         label: opt2.label,
         reqLine: gambleInfo.stake > 0
-          ? `需押注流动资金 ¥${formatMoney(gambleInfo.stake)}（败则损本金，绝不扣身价）`
-          : '零本金破釜沉舟豪赌，风控与公关店员可提升胜率',
-        rewardLine: `博赢狂赚 +¥${formatMoney(cash2)} · 玫瑰+${opt2.roses} · 直开全城爆单!`,
+          ? `押注现金 ¥${formatMoney(gambleInfo.stake)}（绝不扣身价）`
+          : '零本金豪赌 · 赢则直开全城爆单!',
+        rewards: [
+          { icon: ICONS.coins, val: `+¥${formatMoney(cash2)}` },
+          { icon: ICONS.currencyRose, val: `+${opt2.roses}` },
+          { icon: ICONS.crown, val: '全城爆单' },
+        ],
         btnVariant: 'rose',
         btnText: '押注掀桌!',
         onTap: () => handleChoose(2),
@@ -191,6 +207,7 @@ class DecisionModalClass extends PIXI.Container {
     y: number;
     w: number;
     h: number;
+    iconPath: string;
     tag: string;
     rateText: string;
     rateColor: number;
@@ -198,7 +215,7 @@ class DecisionModalClass extends PIXI.Container {
     borderColor: number;
     label: string;
     reqLine: string;
-    rewardLine: string;
+    rewards: { icon: string; val: string }[];
     btnVariant: 'mint' | 'gold' | 'rose';
     btnText: string;
     onTap: () => void;
@@ -212,43 +229,76 @@ class DecisionModalClass extends PIXI.Container {
       borderWidth: 2.2,
     }));
 
+    // 左侧策略大图标徽章底座
+    const medalBg = new PIXI.Graphics()
+      .lineStyle(1.8, cfg.borderColor, 0.9)
+      .beginFill(0xFFFDF8, 0.98)
+      .drawCircle(48, cfg.h / 2, 32)
+      .endFill();
+    const medalIco = makeStickerSprite(cfg.iconPath, 48, 48, true);
+    medalIco.position.set(48, cfg.h / 2);
+    wrap.addChild(medalBg, medalIco);
+
+    const lx = 94;
+    const maxMidW = cfg.w - lx - 178;
+
     const tagBg = new PIXI.Graphics()
       .beginFill(cfg.borderColor, 0.18)
-      .drawRoundedRect(18, 14, 212, 30, 15)
+      .drawRoundedRect(lx, 14, 182, 28, 14)
       .endFill();
-    const tagTxt = makeText(cfg.tag, 16, COLORS.ink, true);
-    tagTxt.position.set(30, 17);
+    const tagTxt = makeText(cfg.tag, 15, COLORS.ink, true);
+    tagTxt.anchor.set(0.5);
+    tagTxt.position.set(lx + 91, 28);
     wrap.addChild(tagBg, tagTxt);
 
-    const rateTxt = makeText(cfg.rateText, 18, cfg.rateColor, true);
-    rateTxt.anchor.set(1, 0);
-    rateTxt.position.set(cfg.w - 22, 16);
-    wrap.addChild(rateTxt);
+    const ratePill = new PIXI.Graphics()
+      .beginFill(0xFFFDF9, 0.96)
+      .lineStyle(1.4, cfg.rateColor, 0.85)
+      .drawRoundedRect(cfg.w - 166, 14, 148, 28, 14)
+      .endFill();
+    const rateTxt = makeText(cfg.rateText, 16, cfg.rateColor, true);
+    rateTxt.anchor.set(0.5);
+    rateTxt.position.set(cfg.w - 92, 28);
+    wrap.addChild(ratePill, rateTxt);
 
-    const mainTxt = makeText(cfg.label, 22, COLORS.ink, true);
-    mainTxt.position.set(20, 52);
-    if (mainTxt.width > cfg.w - 196) mainTxt.scale.set((cfg.w - 196) / mainTxt.width);
+    const mainTxt = makeText(cfg.label, 21, COLORS.ink, true);
+    mainTxt.position.set(lx, 50);
+    if (mainTxt.width > maxMidW) mainTxt.scale.set(maxMidW / mainTxt.width);
     wrap.addChild(mainTxt);
 
-    const reqTxt = makeText(cfg.reqLine, 16, COLORS.inkSoft);
-    reqTxt.position.set(20, 88);
-    if (reqTxt.width > cfg.w - 196) reqTxt.scale.set((cfg.w - 196) / reqTxt.width);
+    const reqTxt = makeText(cfg.reqLine, 15, COLORS.inkSoft, true);
+    reqTxt.position.set(lx, 84);
+    if (reqTxt.width > maxMidW) reqTxt.scale.set(maxMidW / reqTxt.width);
     wrap.addChild(reqTxt);
 
-    const rewTxt = makeText(cfg.rewardLine, 17, COLORS.roseDeep, true);
-    rewTxt.position.set(20, 122);
-    if (rewTxt.width > cfg.w - 40) rewTxt.scale.set((cfg.w - 40) / rewTxt.width);
-    wrap.addChild(rewTxt);
+    // 底部图标化奖励胶囊条
+    let rx = lx;
+    const ry = 122;
+    cfg.rewards.forEach((rw) => {
+      const vt = makeNumText(rw.val, 15, COLORS.roseDeep);
+      const pw = Math.round(vt.width + 42);
+      const pBg = new PIXI.Graphics()
+        .beginFill(0xFFFDF9, 0.95)
+        .lineStyle(1.2, 0xE5C78E, 0.9)
+        .drawRoundedRect(rx, ry, pw, 30, 15)
+        .endFill();
+      const ic = makeStickerSprite(rw.icon, 22, 22, true);
+      ic.position.set(rx + 16, ry + 15);
+      vt.anchor.set(0, 0.5);
+      vt.position.set(rx + 30, ry + 15);
+      wrap.addChild(pBg, ic, vt);
+      rx += pw + 8;
+    });
 
     const btn = new Button({
-      width: 156,
+      width: 152,
       height: 54,
       variant: cfg.btnVariant,
       fontSize: 19,
       label: cfg.btnText,
       onTap: cfg.onTap,
     });
-    btn.position.set(cfg.w - 96, 80);
+    btn.position.set(cfg.w - 92, 90);
     wrap.addChild(btn);
 
     return wrap;

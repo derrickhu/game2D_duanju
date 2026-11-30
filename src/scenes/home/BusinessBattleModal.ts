@@ -151,45 +151,77 @@ class BusinessBattleModalClass extends PIXI.Container {
       });
       this._card.addChild(closeBtn);
 
-      // 1. 对手信息与「嚣张气焰条」
+      // 1. 「苏晚 VS 商战对手」双阵营交锋头卡 + 对手嚣张气焰条
       const topY = -chH / 2 + 92;
       const rivalBox = makeCouturePlaque(cw - 64, 152, false, false);
       rivalBox.position.set(-cw / 2 + 32, topY);
       this._card.addChild(rivalBox);
 
       const suwanAvatarBg = new PIXI.Graphics()
-        .lineStyle(2, COLORS.borderGold)
+        .lineStyle(2.2, COLORS.rose)
         .beginFill(0xFFF6E8)
-        .drawRoundedRect(-cw / 2 + 50, topY + 16, 92, 120, 16)
+        .drawRoundedRect(-cw / 2 + 48, topY + 14, 92, 124, 16)
         .endFill();
       const suwanFig = new PIXI.Sprite();
       suwanFig.anchor.set(0.5, 0.05);
-      suwanFig.position.set(-cw / 2 + 96, topY + 18);
-      const figMask = new PIXI.Graphics().beginFill(0xFFFFFF).drawRoundedRect(-cw / 2 + 50, topY + 16, 92, 120, 16).endFill();
+      suwanFig.position.set(-cw / 2 + 94, topY + 16);
+      const figMask = new PIXI.Graphics().beginFill(0xFFFFFF).drawRoundedRect(-cw / 2 + 48, topY + 14, 92, 124, 16).endFill();
       suwanFig.mask = figMask;
       showFigure(suwanFig, outfitFigurePath(GameState.save.outfit), 180, 340, undefined, 'height');
-      this._card.addChild(suwanAvatarBg, figMask, suwanFig);
+      const swNameBg = new PIXI.Graphics()
+        .beginFill(COLORS.rose, 0.95)
+        .drawRoundedRect(-cw / 2 + 54, topY + 112, 80, 22, 11)
+        .endFill();
+      const swNameTxt = makeText('我方·苏晚', 12, 0xFFFFFF, true);
+      swNameTxt.anchor.set(0.5);
+      swNameTxt.position.set(-cw / 2 + 94, topY + 123);
+      this._card.addChild(suwanAvatarBg, figMask, suwanFig, swNameBg, swNameTxt);
 
-      const rTitle = makeText(`${enc.rivalName} · ${enc.rivalTitle}`, 23, COLORS.ink, true);
-      rTitle.position.set(-cw / 2 + 158, topY + 16);
-      if (rTitle.width > cw - 230) rTitle.scale.set((cw - 230) / rTitle.width);
+      // 中间鎏金 VS 对决徽章
+      const vsX = -cw / 2 + 168;
+      const vsY = topY + 76;
+      const vsCircle = new PIXI.Graphics()
+        .lineStyle(2.2, 0xFFF7E0, 1)
+        .beginFill(0xC64435, 1)
+        .drawCircle(vsX, vsY, 22)
+        .endFill();
+      const vsTxt = makeDisplayText('VS', 17, 0xFFE694, 0x6B1A12, 3.0);
+      vsTxt.anchor.set(0.5);
+      vsTxt.position.set(vsX, vsY);
+      this._card.addChild(vsCircle, vsTxt);
+
+      // 右侧对手阵营信息与气焰血条
+      const rLeft = -cw / 2 + 204;
+      const rWidth = cw / 2 - 48 - rLeft;
+
+      const rTag = new PIXI.Graphics()
+        .beginFill(0x3D231A, 0.9)
+        .drawRoundedRect(rLeft, topY + 16, 54, 24, 12)
+        .endFill();
+      const rTagTxt = makeText('对手', 13, 0xFFE0B2, true);
+      rTagTxt.anchor.set(0.5);
+      rTagTxt.position.set(rLeft + 27, topY + 28);
+      this._card.addChild(rTag, rTagTxt);
+
+      const rTitle = makeText(`${enc.rivalName} · ${enc.rivalTitle}`, 21, COLORS.ink, true);
+      rTitle.position.set(rLeft + 62, topY + 14);
+      if (rTitle.width > rWidth - 64) rTitle.scale.set((rWidth - 64) / rTitle.width);
       this._card.addChild(rTitle);
 
-      const rConflict = makeText(enc.conflict, 17, COLORS.inkSoft);
+      const rConflict = makeText(enc.conflict, 16, COLORS.inkSoft);
       rConflict.style.wordWrap = true;
-      rConflict.style.wordWrapWidth = cw - 232;
+      rConflict.style.wordWrapWidth = rWidth;
       rConflict.style.breakWords = true;
-      rConflict.style.lineHeight = 24;
-      rConflict.position.set(-cw / 2 + 158, topY + 48);
+      rConflict.style.lineHeight = 22;
+      rConflict.position.set(rLeft, topY + 48);
       this._card.addChild(rConflict);
 
-      const hpBarW = cw - 236;
-      const hpBar = new ProgressBar(hpBarW, 24, 0xE05A4E, 0xEAD9C3, 0.95);
+      const hpBar = new ProgressBar(rWidth, 24, 0xE05A4E, 0xEAD9C3, 0.95);
       hpBar.progress = Math.max(0, rivalHp / 100);
-      hpBar.position.set(-cw / 2 + 158, topY + 106);
+      hpBar.position.set(rLeft, topY + 106);
       const hpLabel = makeDisplayText(`对手嚣张气焰 ${rivalHp}%`, 15, 0xFFFFFF, 0x7A2B22, 3.2);
       hpLabel.anchor.set(0.5);
-      hpLabel.position.set(-cw / 2 + 158 + hpBarW / 2, topY + 118);
+      hpLabel.position.set(rLeft + rWidth / 2, topY + 118);
       this._card.addChild(hpBar, hpLabel);
 
       // 2. 战局胜利结算态 / 惜败加码态 / 回合交锋态
@@ -371,33 +403,41 @@ class BusinessBattleModalClass extends PIXI.Container {
     const isCounter = rel === 'counter';
     const preview = resolveCardClash(card, { suit: enemySuit, title: '', taunt: '' }, recPower);
 
+    if (isCounter) {
+      const glow = new PIXI.Graphics()
+        .beginFill(0xFFE1C8, 0.55)
+        .drawRoundedRect(-w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 26)
+        .endFill();
+      wrap.addChild(glow);
+    }
+
     const bg = drawCreamCard(new PIXI.Graphics(), -w / 2, -h / 2, w, h, 22, {
       fill: isCounter ? 0xFFF7EA : 0xFFFDF9,
       borderColor: isCounter ? COLORS.rose : meta.color,
-      borderWidth: isCounter ? 3.0 : 1.8,
+      borderWidth: isCounter ? 3.2 : 1.8,
     });
     wrap.addChild(bg);
 
     // 顶部属性条
     const suitPill = new PIXI.Graphics()
       .beginFill(meta.color, 1)
-      .drawRoundedRect(-w / 2 + 12, -h / 2 + 12, w - 24, 32, 16)
+      .drawRoundedRect(-w / 2 + 12, -h / 2 + 14, w - 24, 32, 16)
       .endFill();
     const suitTxt = makeText(meta.name, 16, 0xFFFFFF, true);
     suitTxt.anchor.set(0.5);
-    suitTxt.position.set(0, -h / 2 + 28);
+    suitTxt.position.set(0, -h / 2 + 30);
     wrap.addChild(suitPill, suitTxt);
 
-    // 克制高亮角标
+    // 醒目克制双倍破防顶章
     if (isCounter) {
       const badge = new PIXI.Graphics()
-        .lineStyle(2, 0xFFFFFF)
+        .lineStyle(2.2, 0xFFFDF8)
         .beginFill(COLORS.mint, 1)
-        .drawRoundedRect(w / 2 - 74, -h / 2 - 10, 68, 26, 13)
+        .drawRoundedRect(-64, -h / 2 - 16, 128, 28, 14)
         .endFill();
-      const bTxt = makeText('✦ 克制', 15, 0xFFFFFF, true);
+      const bTxt = makeText('✦ 克制 2.0x', 15, 0xFFFFFF, true);
       bTxt.anchor.set(0.5);
-      bTxt.position.set(w / 2 - 40, -h / 2 + 3);
+      bTxt.position.set(0, -h / 2 - 2);
       wrap.addChild(badge, bTxt);
     }
 

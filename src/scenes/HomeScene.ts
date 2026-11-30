@@ -174,8 +174,11 @@ export class HomeScene implements Scene {
   private readonly _dispatchSheet = new DispatchSheet();
   private readonly _stockSheet = new StockMarketSheet();
   private readonly _shopSheet = new ShopMap(
-    (shopId) => this._recipeLabSheet.openForShop(shopId),
-    () => this._dispatchSheet.openManagersTab(),
+    (shopId) => {
+      if (shopId) this._recipeLabSheet.openForShop(shopId);
+      else this._recipeLabSheet.open();
+    },
+    () => this._staffSheet.open(),
   );
   private readonly _phoneSheet = new PhoneSheet();
   private readonly _heroPage = new HeroPage((heroId) => this._phoneSheet.openForHero(heroId));

@@ -247,3 +247,93 @@ export function shopProductAt(shop: ShopDef, level: number): string {
   if (level >= 10) return shop.products[1];
   return shop.products[0];
 }
+
+export interface ShopRecipeSlotMeta {
+  /** 是否属于甜品/茶饮本业（否则为高端跨界产业，以 VIP 贵宾茶歇 / 联名伴手礼形式融入） */
+  isCulinary: boolean;
+  /** 槽位角色短签（如「镇店招牌」/「贵宾茶歇」/「签约茶歇」/「交车礼盒」） */
+  roleTag: string;
+  /** 空槽引导主文案 */
+  emptyTitle: string;
+  /** 空槽世界观副文案 */
+  emptySub: string;
+  /** 选择弹窗顶部横幅标题 */
+  pickerHeader: string;
+}
+
+const SHOP_RECIPE_ROLE_MAP: Readonly<Record<ShopId, ShopRecipeSlotMeta>> = {
+  stall: {
+    isCulinary: true,
+    roleTag: '镇店招牌',
+    emptyTitle: '+ 上架镇店招牌',
+    emptySub: '秘制甜品引流 · 客单+15%',
+    pickerHeader: '挑选甜品摊 · 镇店招牌',
+  },
+  dessert: {
+    isCulinary: true,
+    roleTag: '镇店甜品',
+    emptyTitle: '+ 上架镇店甜品',
+    emptySub: '橱窗主推爆款 · 客单+15%',
+    pickerHeader: '挑选甜品店 · 镇店甜品',
+  },
+  cafe: {
+    isCulinary: true,
+    roleTag: '茶点搭档',
+    emptyTitle: '+ 搭配招牌茶点',
+    emptySub: '手冲配晚星甜点 · 客单+15%',
+    pickerHeader: '挑选咖啡馆 · 招牌茶点',
+  },
+  gym: {
+    isCulinary: false,
+    roleTag: '贵宾茶歇',
+    emptyTitle: '+ 配置贵宾茶歇',
+    emptySub: '名流中场下午茶 · 客单+15%',
+    pickerHeader: '配置击剑私邸 · VIP贵宾茶歇',
+  },
+  law: {
+    isCulinary: false,
+    roleTag: '签约茶歇',
+    emptyTitle: '+ 配置签约茶歇',
+    emptySub: '大客户会客伴手礼 · 客单+15%',
+    pickerHeader: '配置律所 · 签约会客茶歇',
+  },
+  garage: {
+    isCulinary: false,
+    roleTag: '交车礼盒',
+    emptyTitle: '+ 配置交车礼盒',
+    emptySub: '超跑车主专属下午茶 · 客单+15%',
+    pickerHeader: '配置改装车行 · 交车定制礼盒',
+  },
+  clinic: {
+    isCulinary: false,
+    roleTag: '焕颜茶歇',
+    emptyTitle: '+ 配置焕颜茶歇',
+    emptySub: '贵妇私享高定茶点 · 客单+15%',
+    pickerHeader: '配置医美诊所 · VIP焕颜茶歇',
+  },
+  agency: {
+    isCulinary: false,
+    roleTag: '公关礼盒',
+    emptyTitle: '+ 配置公关礼盒',
+    emptySub: '星光探班联名伴手礼 · 客单+15%',
+    pickerHeader: '配置经纪公司 · 星光公关礼盒',
+  },
+  hotel: {
+    isCulinary: false,
+    roleTag: '酒廊茶歇',
+    emptyTitle: '+ 配置酒廊茶歇',
+    emptySub: '行政酒廊迎宾甜品台 · 客单+15%',
+    pickerHeader: '配置云顶酒店 · 行政酒廊茶歇',
+  },
+  group: {
+    isCulinary: false,
+    roleTag: '集团国礼',
+    emptyTitle: '+ 配置集团礼盒',
+    emptySub: '董事局峰会定制伴手礼 · 客单+15%',
+    pickerHeader: '配置晚星集团 · 董事局伴手礼',
+  },
+};
+
+export function shopRecipeSlotMeta(shopId: ShopId): ShopRecipeSlotMeta {
+  return SHOP_RECIPE_ROLE_MAP[shopId];
+}

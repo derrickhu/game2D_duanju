@@ -137,6 +137,44 @@ export const SHOP_BANNERS: Readonly<Record<ShopId, string>> = {
   group: 'subpkg_images/v8_shop_group.jpg',
 };
 
+/** v14 10 大产业沉浸式阳光室内实景经营背景图 */
+export const SHOP_INTERIORS: Readonly<Record<ShopId, string>> = {
+  stall: 'subpkg_images/v14_interior_stall.jpg',
+  dessert: 'subpkg_images/v14_interior_dessert.jpg',
+  cafe: 'subpkg_images/v14_interior_cafe.jpg',
+  gym: 'subpkg_images/v14_interior_gym.jpg',
+  law: 'subpkg_images/v14_interior_law.jpg',
+  garage: 'subpkg_images/v14_interior_garage.jpg',
+  clinic: 'subpkg_images/v14_interior_clinic.jpg',
+  agency: 'subpkg_images/v14_interior_agency.jpg',
+  hotel: 'subpkg_images/v14_interior_hotel.jpg',
+  group: 'subpkg_images/v14_interior_group.jpg',
+};
+
+export function shopInteriorPath(id: ShopId): string {
+  return SHOP_INTERIORS[id];
+}
+
+/** v14 商业外勤委托专属场景插画映射 */
+export const DISPATCH_SCENE_IMAGES: Readonly<Record<string, string>> = {
+  dp_osmanthus_pick: 'subpkg_images/v14_dp_orchard.jpg',
+  dp_night_delivery: 'subpkg_images/v14_dp_delivery.jpg',
+  dp_street_busking: 'subpkg_images/v14_dp_busking.jpg',
+  dp_campus_fest: 'subpkg_images/v14_dp_campus.jpg',
+  dp_anti_troll: 'subpkg_images/v14_dp_detective.jpg',
+  dp_cbd_popup: 'subpkg_images/v14_dp_cbd.jpg',
+  dp_patent_guard: 'subpkg_images/v14_dp_cbd.jpg',
+  dp_sushi_audit: 'subpkg_images/v14_dp_detective.jpg',
+  dp_river_carshow: 'subpkg_images/v14_dp_supercar.jpg',
+  dp_paris_runway: 'subpkg_images/v14_dp_supercar.jpg',
+  dp_hostile_buyout: 'subpkg_images/v14_dp_summit.jpg',
+  dp_global_summit: 'subpkg_images/v14_dp_summit.jpg',
+};
+
+export function dispatchScenePath(missionId: string): string {
+  return DISPATCH_SCENE_IMAGES[missionId] ?? 'subpkg_images/v14_dp_orchard.jpg';
+}
+
 /** v11 韩漫唯美清透 2D 落日江湾商业版图底板（与男女主韩漫立绘画风完全一致，包内直出） */
 export const GRAND_CITY_MAP = 'subpkg_images/v11_map_base.jpg';
 

@@ -10,7 +10,7 @@ import {
   recipeIconPath,
 } from '@/data/art';
 import type { RecipeGrade } from '@/data/recipes';
-import { shopById, type ShopId } from '@/data/world';
+import { shopById, shopRecipeSlotMeta, type ShopId } from '@/data/world';
 import { AudioManager } from '@/core/AudioManager';
 import { Game } from '@/core/Game';
 import { OverlayManager } from '@/core/OverlayManager';
@@ -28,6 +28,7 @@ import {
   makeStickerSprite,
   makeText,
 } from '@/ui/theme';
+import { ShopEquipPickerModal } from './ShopEquipPickerModal';
 
 export interface RecipeRevealOptions {
   recipe: ResolvedRecipe;
@@ -267,17 +268,18 @@ class RecipeRevealModalView extends PIXI.Container {
 
     if (opts.autoShopId) {
       const sName = shopById(opts.autoShopId).name;
+      const roleMeta = shopRecipeSlotMeta(opts.autoShopId);
       const b = new PIXI.Container();
-      const bw = 276;
+      const bw = 286;
       const bg = drawCreamCard(new PIXI.Graphics(), -bw / 2, -20, bw, 40, 20, {
         fill: 0xEFFAF2, borderColor: COLORS.mint, borderWidth: 1.5,
       });
       const ic = makeStickerSprite(SHOP_ICONS[opts.autoShopId], 34, 34, true);
       ic.position.set(-bw / 2 + 24, 0);
-      const t = makeText(`已镇守「${sName}」`, 16, COLORS.mint, true);
+      const t = makeText(`已设为「${sName}」${roleMeta.roleTag}`, 15, COLORS.mint, true);
       t.anchor.set(0, 0.5);
       t.position.set(-bw / 2 + 46, 0);
-      if (t.width > bw - 58) t.scale.set((bw - 58) / t.width);
+      if (t.width > bw - 56) t.scale.set((bw - 56) / t.width);
       b.addChild(bg, ic, t);
       badges.push(b);
     } else {
@@ -288,7 +290,7 @@ class RecipeRevealModalView extends PIXI.Container {
       });
       const ic = makeStickerSprite(ICONS.shop, 30, 30, true);
       ic.position.set(-bw / 2 + 22, 0);
-      const t = makeText('可前往图鉴挂载至开业门店', 15, COLORS.goldDeep, true);
+      const t = makeText('可选店设为镇店主打或贵宾茶歇', 15, COLORS.goldDeep, true);
       t.anchor.set(0, 0.5);
       t.position.set(-bw / 2 + 42, 0);
       b.addChild(bg, ic, t);
@@ -322,12 +324,14 @@ class RecipeRevealModalView extends PIXI.Container {
     const codexBtn = new Button({
       width: 248,
       height: 70,
-      variant: 'mint',
-      fontSize: 23,
-      label: '前往镇店图鉴',
+      variant: opts.autoShopId ? 'gold' : 'rose',
+      fontSize: 22,
+      label: opts.autoShopId ? '更换镇店门店' : '✦ 选店挂载',
       onTap: () => {
         AudioManager.play('ui_click');
-        this._finish(true);
+        const comboKey = r.comboKey;
+        this._finish(false);
+        ShopEquipPickerModal.pickShopForRecipe(comboKey);
       },
     });
     codexBtn.position.set(138, btnY);
