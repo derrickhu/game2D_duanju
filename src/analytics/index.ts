@@ -23,7 +23,17 @@ export type AnalyticsParams = Record<string, EventParamValue>;
 /** 新手漏斗 step_id，顺序即漏斗顺序；上线后不要改名。 */
 export const TUTORIAL_STEPS = {
   prologue: 'prologue',
+  first_orders: 'first_orders',
+  claim_first_quest: 'claim_first_quest',
+  upgrade_skill: 'upgrade_skill',
+  open_first_shop: 'open_first_shop',
+  hire_first_staff: 'hire_first_staff',
+  assign_first_manager: 'assign_first_manager',
   completed: 'completed',
+  guide_lab: 'guide_lab',
+  guide_battle: 'guide_battle',
+  guide_dispatch: 'guide_dispatch',
+  guide_stock: 'guide_stock',
 } as const;
 
 declare const __APP_VERSION__: string;

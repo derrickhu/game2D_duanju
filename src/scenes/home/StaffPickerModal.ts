@@ -14,6 +14,7 @@ import { OverlayManager } from '@/core/OverlayManager';
 import { ToastManager } from '@/core/ToastManager';
 import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
+import { TutorialManager } from '@/managers/TutorialManager';
 import {
   assignedShopOfStaff,
   calcDispatchGreatChance,
@@ -306,6 +307,9 @@ class StaffPickerModalView extends PIXI.Container {
 
       const cell = new PIXI.Container();
       cell.position.set(col * (cardW + gap), row * (cardH + gap));
+      if (idx === 0) {
+        TutorialManager.registerTarget('staff_picker.first_card', cell);
+      }
       cell.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, cardW, cardH, 20, {
         fill: isCur ? 0xFFF1E8 : isResonance ? 0xFFF9EC : 0xFFFDF9,
         borderColor: isCur ? COLORS.rose : isResonance ? 0xDF9E38 : 0xDFB870,
@@ -522,6 +526,9 @@ class StaffPickerModalView extends PIXI.Container {
 
       const cell = new PIXI.Container();
       cell.position.set(col * (cardW + gap), row * (cardH + gap));
+      if (idx === 0) {
+        TutorialManager.registerTarget('staff_picker.first_card', cell);
+      }
       cell.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, cardW, cardH, 18, {
         fill: busy ? 0xECE4D7 : inDraft ? 0xFFF0E6 : matchesReq ? 0xFFF9EC : 0xFFFDF9,
         borderColor: inDraft ? COLORS.rose : matchesReq ? 0xDF9E38 : 0xDFB870,

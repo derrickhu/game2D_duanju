@@ -26,8 +26,10 @@ import { OverlayManager } from '@/core/OverlayManager';
 import { ToastManager } from '@/core/ToastManager';
 import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
+import { TutorialManager } from '@/managers/TutorialManager';
 import { shopManagerMultiplier } from '@/sim/dispatchSim';
 import { areaCrownMultiplier, resolveShopBuyCount, shopIncomeIn, shopUpgradeCostIn } from '@/sim/economy';
+import { FEATURE_UNLOCK_META, isFeatureUnlocked } from '@/sim/featureUnlocks';
 import { formatMoney } from '@/sim/format';
 import { resolveRecipe } from '@/sim/recipeSim';
 import { effectiveBond, isShopUnlocked } from '@/sim/unlocks';
@@ -188,6 +190,10 @@ export class ShopMap extends PIXI.Container {
 
   get isOpen(): boolean {
     return this._isOpen;
+  }
+
+  get isInteriorOpen(): boolean {
+    return this._interiorPage.isOpen;
   }
 
   open(): void {
@@ -434,6 +440,7 @@ export class ShopMap extends PIXI.Container {
 
     const back = makeBackButton(() => this.close(), '返回');
     back.position.set(PAGE_PAD, topY);
+    TutorialManager.registerTarget('shop_map.back_btn', back);
 
     const title = makeText('名下产业', 31, COLORS.ink, true);
     title.style.letterSpacing = 2;
@@ -505,46 +512,50 @@ export class ShopMap extends PIXI.Container {
       this._toolbarLayer.addChild(tab);
     });
 
-    // 中部：当前选中门店所在商圈的「商圈冠名竞标战」快捷按钮
+    // 中部：商圈冠名竞标战（随 Stage 6 商业资本阶段解锁展示，保持初期顶栏极简清爽）
     const save = GameState.save;
-    const curShop = SHOPS.find((s) => s.id === this._selected) ?? SHOPS[0];
-    const areaDef = AREAS.find((a) => a.id === curShop.area) ?? AREAS[0];
-    const areaOpen = save.netWorth >= areaDef.unlockNetWorth;
-    const crownTier = save.areaCrownLevels?.[areaDef.id] ?? 0;
-    const crownW = 216;
-    const crownPill = new PIXI.Container();
-    crownPill.position.set(PAGE_PAD + 268, barY);
-    crownPill.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, crownW, 42, 21, {
-      fill: crownTier < 3 && areaOpen ? 0xFFF4E4 : 0xFFFDF8,
-      borderColor: crownTier < 3 && areaOpen ? COLORS.rose : 0xDFB870,
-      borderWidth: 2,
-    }));
-    const crownStr = !areaOpen
-      ? `${areaDef.name}·待开放`
-      : crownTier >= 3
-        ? `✦ ${areaDef.name}满冠+60%`
-        : `✦ ${areaDef.name}竞标 ${crownTier}/3`;
-    const crownTxt = makeText(crownStr, 16, crownTier < 3 && areaOpen ? COLORS.roseDeep : COLORS.goldDeep, true);
-    crownTxt.anchor.set(0.5);
-    crownTxt.position.set(crownW / 2, 21);
-    if (crownTxt.width > crownW - 20) crownTxt.scale.set((crownW - 20) / crownTxt.width);
-    crownPill.addChild(crownTxt);
-    crownPill.eventMode = 'static';
-    crownPill.cursor = 'pointer';
-    crownPill.on('pointertap', () => {
-      if (!areaOpen) {
-        ToastManager.show(`身价达到 ¥${formatMoney(areaDef.unlockNetWorth)} 开放「${areaDef.name}」竞标`);
-        return;
-      }
-      void BusinessBattleModal.showAreaCrown(areaDef.id).then((won) => {
-        if (won) this.rebuild();
+    if (isFeatureUnlocked(save, 'side_stock')) {
+      const curShop = SHOPS.find((s) => s.id === this._selected) ?? SHOPS[0];
+      const areaDef = AREAS.find((a) => a.id === curShop.area) ?? AREAS[0];
+      const areaOpen = save.netWorth >= areaDef.unlockNetWorth;
+      const crownTier = save.areaCrownLevels?.[areaDef.id] ?? 0;
+      const crownW = 216;
+      const crownPill = new PIXI.Container();
+      crownPill.position.set(PAGE_PAD + 268, barY);
+      crownPill.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, crownW, 42, 21, {
+        fill: crownTier < 3 && areaOpen ? 0xFFF4E4 : 0xFFFDF8,
+        borderColor: crownTier < 3 && areaOpen ? COLORS.rose : 0xDFB870,
+        borderWidth: 2,
+      }));
+      const crownStr = !areaOpen
+        ? `${areaDef.name}·待开放`
+        : crownTier >= 3
+          ? `✦ ${areaDef.name}满冠+60%`
+          : `✦ ${areaDef.name}竞标 ${crownTier}/3`;
+      const crownTxt = makeText(crownStr, 16, crownTier < 3 && areaOpen ? COLORS.roseDeep : COLORS.goldDeep, true);
+      crownTxt.anchor.set(0.5);
+      crownTxt.position.set(crownW / 2, 21);
+      if (crownTxt.width > crownW - 20) crownTxt.scale.set((crownW - 20) / crownTxt.width);
+      crownPill.addChild(crownTxt);
+      crownPill.eventMode = 'static';
+      crownPill.cursor = 'pointer';
+      crownPill.on('pointertap', () => {
+        if (!areaOpen) {
+          ToastManager.show(`身价达到 ¥${formatMoney(areaDef.unlockNetWorth)} 开放「${areaDef.name}」竞标`);
+          return;
+        }
+        void BusinessBattleModal.showAreaCrown(areaDef.id).then((won) => {
+          if (won) this.rebuild();
+        });
       });
-    });
-    this._toolbarLayer.addChild(crownPill);
+      this._toolbarLayer.addChild(crownPill);
+    }
 
-    const buyBar = new BuyModeBar(200, 42, () => this.rebuild());
-    buyBar.position.set(W - PAGE_PAD - 200, barY);
-    this._toolbarLayer.addChild(buyBar);
+    if (isFeatureUnlocked(save, 'buy_mode')) {
+      const buyBar = new BuyModeBar(200, 42, () => this.rebuild());
+      buyBar.position.set(W - PAGE_PAD - 200, barY);
+      this._toolbarLayer.addChild(buyBar);
+    }
   }
 
   /** 在 2.5D 大地图上按远近遮挡顺序排布 10 座独立绘制的地标建筑 */
@@ -911,11 +922,23 @@ export class ShopMap extends PIXI.Container {
         if (!eqRec) dIcon.alpha = 0.72;
         dishSlot.addChild(dIcon);
 
-        const dTitle = makeText(eqRec ? eqRec.name : roleMeta.emptyTitle, 15, eqRec ? COLORS.ink : COLORS.roseDeep, true);
+        const labUnlocked = isFeatureUnlocked(save, 'side_lab');
+        const dTitle = makeText(
+          eqRec ? eqRec.name : labUnlocked ? roleMeta.emptyTitle : '甜品摊 Lv.5 解锁',
+          15,
+          eqRec ? COLORS.ink : labUnlocked ? COLORS.roseDeep : COLORS.inkMuted,
+          true,
+        );
         dTitle.position.set(56, 8);
         if (dTitle.width > chipW - 64) dTitle.scale.set((chipW - 64) / dTitle.width);
         const dSub = makeText(
-          eqRec ? `${eqRec.grade}级 · ${roleMeta.roleTag}` : roleMeta.isCulinary ? '挑选招牌甜点上架' : '高定下午茶招待名流',
+          eqRec
+            ? `${eqRec.grade}级 · ${roleMeta.roleTag}`
+            : !labUnlocked
+              ? '开启爆品研发工坊'
+              : roleMeta.isCulinary
+                ? '挑选招牌甜点上架'
+                : '高定下午茶招待名流',
           14,
           eqRec ? COLORS.roseDeep : COLORS.inkSoft,
           Boolean(eqRec),
@@ -927,6 +950,10 @@ export class ShopMap extends PIXI.Container {
         dishSlot.cursor = 'pointer';
         dishSlot.on('pointertap', () => {
           AudioManager.play('ui_click');
+          if (!isFeatureUnlocked(GameState.save, 'side_lab')) {
+            ToastManager.show(FEATURE_UNLOCK_META.side_lab.lockToast);
+            return;
+          }
           ShopEquipPickerModal.pickRecipeForShop(shop.id, () => {
             this.close(true);
             this._onOpenRecipe?.(shop.id);
@@ -990,6 +1017,8 @@ export class ShopMap extends PIXI.Container {
       }
 
       const cost = shopUpgradeCostIn(save, shop.id, level, count);
+      TutorialManager.registerTarget('shop_map.stall_buy_btn', null);
+      TutorialManager.registerTarget('shop_map.enter_interior_btn', null);
       if (level > 0) {
         const enterW = 148;
         const upgW = rw - enterW - 10;
@@ -1003,6 +1032,9 @@ export class ShopMap extends PIXI.Container {
         });
         enterBtn.position.set(rx + enterW / 2, DOCK_H - 36);
         card.addChild(enterBtn);
+        if (shop.id === 'stall') {
+          TutorialManager.registerTarget('shop_map.enter_interior_btn', enterBtn);
+        }
 
         const btnLabel = count > 1
           ? `连升+${count} · ¥${formatMoney(cost)}`
@@ -1032,6 +1064,9 @@ export class ShopMap extends PIXI.Container {
         btn.position.set(rx + rw / 2, DOCK_H - 36);
         card.addChild(btn);
         this._mapActionBtn = btn;
+        if (shop.id === 'stall') {
+          TutorialManager.registerTarget('shop_map.stall_buy_btn', btn);
+        }
       }
     } else {
       const needTxt = makeText(`解锁门槛：身价达到 ¥${formatMoney(shop.unlockNetWorth)}`, 18, COLORS.inkSoft, true);

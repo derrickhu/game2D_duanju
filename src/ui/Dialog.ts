@@ -149,6 +149,10 @@ class DialogView extends PIXI.Container {
 
 let view: DialogView | null = null;
 
+export function isDialogOpen(): boolean {
+  return Boolean(view?.isOpen);
+}
+
 export function showDialog(opts: DialogOptions): Promise<boolean> {
   view ??= new DialogView();
   return view.show(opts);

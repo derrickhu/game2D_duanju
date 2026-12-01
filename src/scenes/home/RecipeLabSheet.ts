@@ -32,6 +32,7 @@ import { Platform } from '@/core/PlatformService';
 import { ToastManager } from '@/core/ToastManager';
 import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
+import { TutorialManager } from '@/managers/TutorialManager';
 import { baseIncomePerSec } from '@/sim/economy';
 import { formatMoney } from '@/sim/format';
 import {
@@ -913,6 +914,7 @@ export class RecipeLabSheet extends Page {
     craftBtn.setEnabled(canCraft);
     craftBtn.position.set(x + w / 2, y + 79);
     this._craftWrap.addChild(craftBtn);
+    TutorialManager.registerTarget('recipe_lab.craft_btn', craftBtn);
   }
 
   private _findEquippedShop(comboKey: string): ShopId | null {

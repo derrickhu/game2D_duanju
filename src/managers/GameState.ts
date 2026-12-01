@@ -15,6 +15,7 @@ import { Game } from '@/core/Game';
 import { SaveManager } from '@/managers/SaveManager';
 import * as A from '@/sim/actions';
 import { computeSynergies, incomePerSec, isFeverActive, type EmpireSynergies } from '@/sim/economy';
+import { syncNewlyUnlockedFeatures, type FeatureId } from '@/sim/featureUnlocks';
 import { claimQuest, currentQuest, type QuestProgress } from '@/sim/quests';
 import type { BuyMode, GameSave } from '@/sim/save';
 import { crossedThresholds } from '@/sim/unlocks';
@@ -339,23 +340,39 @@ class GameStateClass {
         analytics.trackQuestStart('q0', quest.quest.goal.kind, { title: quest.quest.title });
       }
     } else if (step >= 99) {
-      analytics.trackTutorialStep(TUTORIAL_STEPS.completed, { stepIndex: 2 });
+      analytics.trackTutorialStep(TUTORIAL_STEPS.completed, { stepIndex: 7 });
+      EventBus.emit(EV.tutorialCompleted);
     }
+  }
+
+  markGuideCompleted(guideId: string): void {
+    if (!Array.isArray(this.save.completedGuides)) this.save.completedGuides = [];
+    if (this.save.completedGuides.includes(guideId)) return;
+    this.save.completedGuides.push(guideId);
+    this.flush();
+  }
+
+  isGuideCompleted(guideId: string): boolean {
+    return Boolean(this.save.completedGuides?.includes(guideId));
   }
 
   gmAddMoney(): number {
     const amount = this._mutate(() => A.gmAddMoney(this.save));
     EventBus.emit(EV.recipeChanged);
     EventBus.emit(EV.stockChanged);
+    EventBus.emit(EV.saveChanged);
     this.flush();
     return amount;
   }
 
   gmUnlockAllVideos(): void {
     A.gmUnlockAllVideos(this.save);
+    const newly = syncNewlyUnlockedFeatures(this.save);
+    if (newly.length) EventBus.emit(EV.featureUnlocked, newly);
     EventBus.emit(EV.moneyChanged);
     EventBus.emit(EV.rosesChanged);
     EventBus.emit(EV.shopChanged, null);
+    EventBus.emit(EV.saveChanged);
     this.flush();
   }
 
@@ -385,6 +402,11 @@ class GameStateClass {
     if (this.save.roses !== rosesBefore) EventBus.emit(EV.rosesChanged);
     if (this.save.inspiration !== inspBefore) EventBus.emit(EV.inspirationChanged);
     if (this.save.netWorth > before) this._emitCrossed(before, this.save.netWorth);
+    const newlyUnlocked: FeatureId[] = syncNewlyUnlockedFeatures(this.save);
+    if (newlyUnlocked.length > 0) {
+      EventBus.emit(EV.featureUnlocked, newlyUnlocked);
+      EventBus.emit(EV.saveChanged);
+    }
     return result;
   }
 

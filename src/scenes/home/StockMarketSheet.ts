@@ -14,6 +14,7 @@ import { Game } from '@/core/Game';
 import { Platform } from '@/core/PlatformService';
 import { ToastManager } from '@/core/ToastManager';
 import { GameState } from '@/managers/GameState';
+import { TutorialManager } from '@/managers/TutorialManager';
 import { formatMoney } from '@/sim/format';
 import {
   calcPositionValuation,
@@ -429,6 +430,7 @@ export class StockMarketSheet extends Page {
     shortBtn.position.set(fullW - 18 - btnW / 2, btnY);
 
     this._tradeWrap.addChild(longBtn, shortBtn);
+    TutorialManager.registerTarget('stock.short_btn', shortBtn);
   }
 
   private _doTrade(def: StockDef, dir: 'long' | 'short'): void {

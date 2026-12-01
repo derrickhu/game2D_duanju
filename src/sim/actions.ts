@@ -28,6 +28,7 @@ import {
   staffStar, staffUpgradeCostN, tapValue,
 } from './economy.ts';
 import { inspirationBuyCost, makeComboKey, resolveRecipe, type ResolvedRecipe } from './recipeSim.ts';
+import { ALL_FEATURE_IDS } from './featureUnlocks.ts';
 import type { BuyMode, GameSave } from './save.ts';
 import { advanceStockMarket, closeStockPosition, openOrAddPosition } from './stockSim.ts';
 import {
@@ -691,6 +692,7 @@ export function prestigeSeason(save: GameSave, now: number): boolean {
   save.feverUntil = 0;
   save.clearedBattles = [];
   save.claimedClimaxes = [];
+  save.unlockedFeatures = [...ALL_FEATURE_IDS];
   save.lastActiveAt = now;
   addRoses(save, 15);
   addInspiration(save, 5);
@@ -725,6 +727,11 @@ export function gmUnlockAllVideos(save: GameSave): void {
   for (const hero of HEROES) {
     if (hero.shop) save.bonds[hero.id] = Math.max(save.bonds[hero.id] ?? 0, MAX_BOND);
     if (!save.adUnlocked.includes(hero.extraVideo)) save.adUnlocked.push(hero.extraVideo);
+  }
+  save.unlockedFeatures = [...ALL_FEATURE_IDS];
+  save.tutorialStep = Math.max(save.tutorialStep, 99);
+  for (const g of ['core_loop', 'guide_lab', 'guide_battle', 'guide_dispatch', 'guide_stock']) {
+    if (!save.completedGuides.includes(g)) save.completedGuides.push(g);
   }
 }
 

@@ -35,6 +35,7 @@ import { Platform } from '@/core/PlatformService';
 import { ToastManager } from '@/core/ToastManager';
 import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
+import { TutorialManager } from '@/managers/TutorialManager';
 import { shopManagerMultiplier } from '@/sim/dispatchSim';
 import {
   resolveShopBuyCount,
@@ -42,6 +43,7 @@ import {
   shopUpgradeCostIn,
   staffStar,
 } from '@/sim/economy';
+import { FEATURE_UNLOCK_META, isFeatureUnlocked } from '@/sim/featureUnlocks';
 import { formatMoney } from '@/sim/format';
 import { formatRecipeBuff, resolveRecipe } from '@/sim/recipeSim';
 import { effectiveBond } from '@/sim/unlocks';
@@ -470,9 +472,11 @@ export class ShopInteriorPage extends PIXI.Container {
     if (incLine.width > fullW - 280) incLine.scale.set((fullW - 280) / incLine.width);
     this._console.addChild(incLine);
 
-    const buyBar = new BuyModeBar(196, 40, () => this.rebuild());
-    buyBar.position.set(W - padX - 196, 26);
-    this._console.addChild(buyBar);
+    if (isFeatureUnlocked(save, 'buy_mode')) {
+      const buyBar = new BuyModeBar(196, 40, () => this.rebuild());
+      buyBar.position.set(W - padX - 196, 26);
+      this._console.addChild(buyBar);
+    }
 
     // 2. 第二行：可视化五档里程碑菜品轨迹 + 老店帝国协同光环条
     const trackBoxY = 92;
@@ -560,6 +564,7 @@ export class ShopInteriorPage extends PIXI.Container {
     );
     dIco.position.set(50, 52);
 
+    const labUnlocked = isFeatureUnlocked(save, 'side_lab');
     if (eqRec) {
       const rolePill = new PIXI.Graphics()
         .beginFill(roleMeta.isCulinary ? 0xFDE6DE : 0xFBF0DA, 1)
@@ -583,7 +588,7 @@ export class ShopInteriorPage extends PIXI.Container {
       dDesc.position.set(98, 66);
       if (dDesc.width > slotW - 110) dDesc.scale.set((slotW - 110) / dDesc.width);
       dishCard.addChild(dFrame, dIco, dTitle, dDesc);
-    } else {
+    } else if (labUnlocked) {
       const dTitle = makeText(roleMeta.emptyTitle, 18, COLORS.roseDeep, true);
       dTitle.position.set(98, 18);
       if (dTitle.width > slotW - 110) dTitle.scale.set((slotW - 110) / dTitle.width);
@@ -593,10 +598,23 @@ export class ShopInteriorPage extends PIXI.Container {
       const dAct = makeText(roleMeta.isCulinary ? '立即上架 ›' : '配置茶歇 ›', 13, COLORS.roseDeep, true);
       dAct.position.set(98, 74);
       dishCard.addChild(dFrame, dIco, dTitle, dDesc, dAct);
+    } else {
+      dIco.alpha = 0.55;
+      const dTitle = makeText('镇店招牌待解锁', 17, COLORS.inkMuted, true);
+      dTitle.position.set(98, 22);
+      const dDesc = makeText('甜品摊 Lv.5 开启研发工坊', 14, COLORS.inkSoft, true);
+      dDesc.position.set(98, 54);
+      if (dDesc.width > slotW - 110) dDesc.scale.set((slotW - 110) / dDesc.width);
+      dishCard.addChild(dFrame, dIco, dTitle, dDesc);
     }
     dishCard.eventMode = 'static';
     dishCard.cursor = 'pointer';
     dishCard.on('pointertap', () => {
+      if (!isFeatureUnlocked(GameState.save, 'side_lab')) {
+        AudioManager.play('ui_click');
+        ToastManager.show(FEATURE_UNLOCK_META.side_lab.lockToast);
+        return;
+      }
       ShopEquipPickerModal.pickRecipeForShop(shop.id, () => {
         this.close(true);
         this._onGoCraft?.();
@@ -660,6 +678,7 @@ export class ShopInteriorPage extends PIXI.Container {
       });
     });
     this._console.addChild(mgrCard);
+    TutorialManager.registerTarget('shop_interior.mgr_slot', mgrCard);
 
     // 4. 第四行：宽幅一键升级大按钮
     const cost = shopUpgradeCostIn(save, shop.id, level, count);

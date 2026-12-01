@@ -33,11 +33,11 @@ const q = (
 ): QuestDef => ({ title, goal, rewardSec, minReward, roses });
 
 export const QUESTS: readonly QuestDef[] = [
-  // 序章 ~ 第 1 章（夜市起步）
-  q('亲手制作甜品 20 次', { kind: 'taps', count: 20 }, 0, 200, 1),
-  q('手艺升到 Lv5', { kind: 'skill', level: 5 }, 60, 250, 1),
-  q('甜品摊升到 Lv5', { kind: 'shop', shop: 'stall', level: 5 }, 60, 300, 2),
-  q('录用第一位店员阿北', { kind: 'staffCount', count: 1 }, 90, 400, 2),
+  // 序章 ~ 第 1 章（夜市起步：与开局 5 步核心引导资金链严丝合缝咬合）
+  q('制作首炉招牌甜品 6 次', { kind: 'taps', count: 6 }, 0, 200, 1),
+  q('正式挂牌晚星甜品摊', { kind: 'shop', shop: 'stall', level: 1 }, 30, 300, 2),
+  q('录用第一位店员阿北', { kind: 'staffCount', count: 1 }, 60, 400, 2),
+  q('甜品摊升到 Lv5', { kind: 'shop', shop: 'stall', level: 5 }, 60, 450, 2),
   q('甜品摊突破 Lv10 质变', { kind: 'shop', shop: 'stall', level: 10 }, 90, 600, 2),
   q('身价达到 1 万', { kind: 'netWorth', amount: 1e4 }, 120, 1200, 3),
   q('观看第 1 章打脸剧情', { kind: 'chapterWatched', chapter: 1 }, 120, 1500, 2),

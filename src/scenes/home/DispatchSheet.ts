@@ -23,6 +23,7 @@ import { Platform } from '@/core/PlatformService';
 import { ToastManager } from '@/core/ToastManager';
 import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
+import { TutorialManager } from '@/managers/TutorialManager';
 import {
   activeDispatchInSlot,
   calcDispatchGreatChance,
@@ -496,6 +497,9 @@ export class DispatchSheet extends Page {
         sendBtn.setEnabled(canSend);
         sendBtn.position.set(actCenterX, 170);
         card.addChild(sendBtn);
+        if (slotIdx === 0) {
+          TutorialManager.registerTarget('dispatch.first_send_btn', sendBtn);
+        }
       }
 
       this._scroll.content.addChild(card);

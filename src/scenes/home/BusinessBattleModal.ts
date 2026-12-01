@@ -24,6 +24,7 @@ import { Platform } from '@/core/PlatformService';
 import { ToastManager } from '@/core/ToastManager';
 import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
+import { TutorialManager } from '@/managers/TutorialManager';
 import { buildBattleHand, evaluateSuitRelation, resolveCardClash, type PlayerBattleCard } from '@/sim/battle';
 import { formatMoney } from '@/sim/format';
 import { Button } from '@/ui/Button';
@@ -342,15 +343,18 @@ class BusinessBattleModalClass extends PIXI.Container {
       }
 
       // 5. 底部横排 3 张玩家商战王牌
+      TutorialManager.registerTarget('battle.counter_card', null);
       const hand = buildBattleHand(GameState.save, enc, moraleBoost);
       const cardGap = 14;
       const cardW = Math.floor((cw - 64 - cardGap * 2) / 3);
       const cardH = Math.min(318, chH / 2 - cardsTopY - 26);
 
       hand.forEach((card, idx) => {
+        const isCounterCard = evaluateSuitRelation(card.suit, curMove.suit) === 'counter';
         const node = this._buildHandCard(card, curMove.suit, enc.recommendedPower, cardW, cardH, () => {
           if (animating) return;
           animating = true;
+          TutorialManager.notifyBattleCardPlayed();
           const res = resolveCardClash(card, curMove, enc.recommendedPower);
           rivalHp = Math.max(0, rivalHp - res.damagePct);
           lastClashMsg = res.label;
@@ -377,10 +381,14 @@ class BusinessBattleModalClass extends PIXI.Container {
         const cx = -cw / 2 + 32 + idx * (cardW + cardGap) + cardW / 2;
         node.position.set(cx, cardsTopY + cardH / 2);
         this._card.addChild(node);
+        if (isCounterCard) {
+          TutorialManager.registerTarget('battle.counter_card', node);
+        }
       });
     };
 
     render();
+    TutorialManager.notifyBattleOpened();
     this.alpha = 0;
     this._card.scale.set(0.92);
     TweenManager.to({ target: this, props: { alpha: 1 }, duration: 0.18 });

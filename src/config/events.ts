@@ -19,6 +19,7 @@ export const EV = {
   dispatchChanged: 'dispatch:changed',
   stockChanged: 'stock:changed',
   areaCrownChanged: 'areaCrown:changed',
+  featureUnlocked: 'feature:unlocked',
   tutorialStepChanged: 'tutorial:stepChanged',
   tutorialCompleted: 'tutorial:completed',
 } as const;

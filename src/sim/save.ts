@@ -2,6 +2,12 @@ import type { StaffId } from '../data/staff.ts';
 import type { StockId } from '../data/stocks.ts';
 import type { HeroId } from '../data/story.ts';
 import type { AreaId, OutfitId, ShopId } from '../data/world.ts';
+import {
+  ALL_FEATURE_IDS,
+  evaluateMetFeatures,
+  inferCompletedGuidesForLegacySave,
+  type FeatureId,
+} from './featureUnlocks.ts';
 
 export const SAVE_VERSION = 1;
 
@@ -88,6 +94,10 @@ export interface GameSave {
   stockPositions: Partial<Record<StockId, StockPosition>>;
   /** 6 大城区商圈冠名竞标夺冠阶数 (0~3) */
   areaCrownLevels: Partial<Record<AreaId, number>>;
+  /** 已永久开放的功能入口 ID 列表（达成即固化，转生不回退） */
+  unlockedFeatures: FeatureId[];
+  /** 已完成或主动跳过的引导阶段 ID 列表 */
+  completedGuides: string[];
 }
 
 const DEFAULT_BOARD = ['dp_osmanthus_pick', 'dp_night_delivery', 'dp_street_busking', 'dp_campus_fest'];
@@ -146,6 +156,8 @@ export function createSave(now = Date.now()): GameSave {
     stockNextTickAt: now + 20_000,
     stockPositions: {},
     areaCrownLevels: {},
+    unlockedFeatures: [],
+    completedGuides: [],
   };
 }
 
@@ -166,7 +178,7 @@ export function normalizeSave(raw: unknown, now = Date.now()): GameSave {
     if ((stockPrices[k]?.length ?? 0) < 2) stockPrices[k] = [...DEFAULT_PRICES[k]];
   }
 
-  return {
+    const normalized: GameSave = {
     ...base,
     ...r,
     money: nonNegative(r.money),
@@ -202,7 +214,32 @@ export function normalizeSave(raw: unknown, now = Date.now()): GameSave {
     areaCrownLevels: r.areaCrownLevels && typeof r.areaCrownLevels === 'object' ? { ...r.areaCrownLevels } : {},
     rushOrder: { ...base.rushOrder, ...(r.rushOrder ?? {}) },
     lastActiveAt: nonNegative(r.lastActiveAt) || now,
+    unlockedFeatures: [],
+    completedGuides: [],
   };
+
+  // 若是接入渐进解锁系统前的老存档（缺少 unlockedFeatures 字段），无损自动回填已达标功能与已完成引导
+  const validFeatureSet = new Set<string>(ALL_FEATURE_IDS);
+  const rawFeatures = Array.isArray(r.unlockedFeatures)
+    ? r.unlockedFeatures.filter((k): k is FeatureId => typeof k === 'string' && validFeatureSet.has(k))
+    : null;
+  if (rawFeatures !== null) {
+    normalized.unlockedFeatures = [...new Set([...rawFeatures, ...evaluateMetFeatures(normalized)])];
+  } else {
+    normalized.unlockedFeatures = normalized.season > 1
+      ? [...ALL_FEATURE_IDS]
+      : evaluateMetFeatures(normalized);
+  }
+
+  if (Array.isArray(r.completedGuides)) {
+    normalized.completedGuides = [
+      ...new Set(r.completedGuides.filter((g): g is string => typeof g === 'string')),
+    ];
+  } else {
+    normalized.completedGuides = inferCompletedGuidesForLegacySave(normalized);
+  }
+
+  return normalized;
 }
 
 function nonNegative(v: unknown): number {

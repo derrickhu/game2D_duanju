@@ -26,17 +26,19 @@ import { ToastManager } from '@/core/ToastManager';
 import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
 import { TUTORIAL_DONE } from '@/managers/SaveManager';
+import { TutorialManager } from '@/managers/TutorialManager';
 import { playChapterFlow, playStory, playStorySequence } from '@/services/StoryService';
 import { computeOffline, rushOrderCooldownLeft, rushOrdersLeftToday } from '@/sim/actions';
 import { resolveSkillBuyCount, skillUpgradeCostN } from '@/sim/economy';
 import { getMissionOrFallback, hasCompletedDispatch, recommendDispatchTeam } from '@/sim/dispatchSim';
+import { FEATURE_UNLOCK_META, isFeatureUnlocked, type FeatureId } from '@/sim/featureUnlocks';
 import { formatDuration, formatMoney } from '@/sim/format';
 import { resolveRecipe } from '@/sim/recipeSim';
 import type { BuyMode } from '@/sim/save';
 import { hasProfitablePosition } from '@/sim/stockSim';
 import { currentChapter, nextGoal, pendingBattleChapter, unlikedMomentCount, unreadChatCount } from '@/sim/unlocks';
 import { Button } from '@/ui/Button';
-import { showDialog } from '@/ui/Dialog';
+import { isDialogOpen, showDialog } from '@/ui/Dialog';
 import { ProgressBar } from '@/ui/ProgressBar';
 import {
   COLORS,
@@ -48,6 +50,7 @@ import {
   makeText,
 } from '@/ui/theme';
 import { gameTexture, isTextureReady, whenTextureReady } from '@/utils/assets';
+import { BusinessBattleModal } from './home/BusinessBattleModal';
 import { DecisionModal } from './home/DecisionModal';
 import { DispatchSheet } from './home/DispatchSheet';
 import { HeroPage } from './home/HeroPage';
@@ -57,6 +60,7 @@ import { OutfitSheet } from './home/OutfitSheet';
 import { PhoneSheet } from './home/PhoneSheet';
 import { RecipeLabSheet } from './home/RecipeLabSheet';
 import { ShopMap } from './home/ShopMap';
+import { StaffPickerModal } from './home/StaffPickerModal';
 import { StaffSheet, staffHasAffordable } from './home/StaffSheet';
 import { StockMarketSheet } from './home/StockMarketSheet';
 import { StorySheet } from './home/StorySheet';
@@ -84,6 +88,8 @@ interface NavTabEntry {
   iconOff: PIXI.Sprite;
   label: PIXI.Text;
   dot: PIXI.Graphics;
+  lockBadge: PIXI.Container;
+  featureId: FeatureId | null;
   key: string;
 }
 
@@ -124,10 +130,15 @@ export class HomeScene implements Scene {
   private _battleBtn: Button | null = null;
 
   private readonly _quickLeftPill = new PIXI.Container();
+  private readonly _devGmPill = new PIXI.Container();
+  private readonly _stageCenterAnchor = new PIXI.Graphics();
   private readonly _quickDrawer = new PIXI.Container();
   private readonly _quickPhonePill = new PIXI.Container();
   private readonly _phoneBadge = new PIXI.Container();
   private readonly _sideHubLayer = new PIXI.Container();
+  private _labBtn: PIXI.Container | null = null;
+  private _stockBtn: PIXI.Container | null = null;
+  private _dispatchBtn: PIXI.Container | null = null;
   private readonly _labBadge = new PIXI.Container();
   private readonly _stockDot = new PIXI.Graphics();
   private readonly _dispatchDot = new PIXI.Graphics();
@@ -212,12 +223,16 @@ export class HomeScene implements Scene {
     this._buildSideHub();
     this._buildBottomConsole();
 
+    this._stageCenterAnchor.beginFill(0xFFFFFF, 0.001).drawRoundedRect(-130, -130, 260, 260, 32).endFill();
+    this._stageCenterAnchor.eventMode = 'none';
+
     this._livingStage.mask = this._stageMask;
 
     this.container.addChild(
       this._bgFill,
       this._livingStage,
       this._stageMask,
+      this._stageCenterAnchor,
       this._feverAura,
       this._ordersLayer,
       this._eventPinLayer,
@@ -225,11 +240,16 @@ export class HomeScene implements Scene {
       this._topDock,
       this._chapterTab,
       this._quickLeftPill,
+      this._devGmPill,
       this._quickPhonePill,
       this._sideHubLayer,
       this._quickDrawer,
       this._bottomConsole,
     );
+
+    TutorialManager.registerTarget('home.stage_center', this._stageCenterAnchor);
+    TutorialManager.registerTarget('home.quest_card', this._questCard);
+    TutorialManager.registerTarget('home.skill_cta', this._ctaWrap);
   }
 
   onEnter(): void {
@@ -237,6 +257,48 @@ export class HomeScene implements Scene {
     this._refreshHud();
     if (!this._tickerBound) {
       this._tickerBound = true;
+      TutorialManager.init({
+        isHomeIdle: () =>
+          !this._busy
+          && !this._shopSheet.isOpen
+          && !this._shopSheet.isInteriorOpen
+          && !this._heroPage.isOpen
+          && !this._staffSheet.isOpen
+          && !this._storySheet.isOpen
+          && !this._outfitSheet.isOpen
+          && !this._phoneSheet.isOpen
+          && !this._recipeLabSheet.isOpen
+          && !this._dispatchSheet.isOpen
+          && !this._stockSheet.isOpen
+          && !BusinessBattleModal.visible
+          && !DecisionModal.visible
+          && !isDialogOpen(),
+        isBlockingPopupOpen: () =>
+          isDialogOpen()
+          || DecisionModal.visible
+          || this._staffSheet.isPopupOpen,
+        isShopMapOpen: () => this._shopSheet.isOpen,
+        isShopInteriorOpen: () => this._shopSheet.isInteriorOpen,
+        isStaffSheetOpen: () => this._staffSheet.isOpen,
+        isRecipeLabOpen: () => this._recipeLabSheet.isOpen,
+        isDispatchOpen: () => this._dispatchSheet.isOpen,
+        isStockOpen: () => this._stockSheet.isOpen,
+        isBattleOpen: () => BusinessBattleModal.visible,
+        isStaffPickerOpen: () => StaffPickerModal.visible,
+        openFeatureEntry: (featureId: FeatureId) => {
+          switch (featureId) {
+            case 'side_lab': this._recipeLabSheet.open(); break;
+            case 'nav_wardrobe': this._outfitSheet.open(); break;
+            case 'side_dispatch': this._dispatchSheet.open(); break;
+            case 'side_stock': this._stockSheet.open(); break;
+            case 'nav_shop': this._shopSheet.open(); break;
+            case 'nav_hero': this._heroPage.open(); break;
+            case 'nav_staff': this._staffSheet.open(); break;
+            case 'side_phone': this._phoneSheet.open(); break;
+            default: break;
+          }
+        },
+      });
       Game.ticker.add(() => this._update(Game.ticker.deltaMS / 1000));
       const refreshPanels = (): void => {
         this._shopSheet.refreshAffordable();
@@ -254,6 +316,12 @@ export class HomeScene implements Scene {
       EventBus.on(EV.saveChanged, () => {
         this._applyOutfit();
         this._refreshBuyModeBadge();
+        this._syncFeatureVisibility();
+        this._refreshHud();
+      });
+      EventBus.on(EV.featureUnlocked, () => {
+        this._syncFeatureVisibility();
+        this._refreshHud();
       });
       EventBus.on(EV.feverChanged, () => {
         AudioManager.play('level_up');
@@ -442,7 +510,7 @@ export class HomeScene implements Scene {
 
   /** 左右侧边栏大图标列：左侧「福利」「奇遇」，右侧「微聊」「研发」「操盘」「外勤」 */
   private _buildQuickPills(): void {
-    // 左侧 1：福利大图标
+    // 左侧 1：福利大图标（随 Stage 3 解锁开启）
     const welfareBtn = this._makeStageIconButton(
       ICONS.gift,
       '福利',
@@ -453,10 +521,32 @@ export class HomeScene implements Scene {
       { dot: this._quickDot },
     );
     this._quickLeftPill.addChild(welfareBtn);
+    TutorialManager.registerTarget('home.side_welfare', welfareBtn);
+
+    // 开发态极简 GM 调试胶囊（仅在开发模式且福利入口未解锁前贴左上角展示，线上真机不可见）
+    const isDev = Platform.isDevtools || !Platform.isMinigame;
+    if (isDev) {
+      const gmBg = drawCreamCard(new PIXI.Graphics(), -38, -16, 76, 32, 16, {
+        fill: 0xFFFDF8,
+        alpha: 0.88,
+        borderColor: 0xDFB870,
+        borderWidth: 1.5,
+      });
+      const gmTxt = makeText('GM调试', 13, COLORS.goldDeep, true);
+      gmTxt.anchor.set(0.5);
+      this._devGmPill.addChild(gmBg, gmTxt);
+      this._devGmPill.eventMode = 'static';
+      this._devGmPill.cursor = 'pointer';
+      this._devGmPill.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
+        e.stopPropagation();
+        AudioManager.play('ui_click');
+        this._drawerOpen = !this._drawerOpen;
+        this._quickDrawer.visible = this._drawerOpen;
+      });
+    }
 
     // 展开抽屉（直播×2 / 接急单 / 帝国光环 / 开发态 GM）
     this._quickDrawer.visible = false;
-    const isDev = Platform.isDevtools || !Platform.isMinigame;
     const rows = isDev ? 5 : 3;
     const dw = 248;
     const dh = 18 + rows * 50;
@@ -508,7 +598,7 @@ export class HomeScene implements Scene {
       });
     }
 
-    // 右侧 1：微聊大图标（带实时未读消息角标）
+    // 右侧 1：微聊大图标（带实时未读消息角标，开启首店结识合伙人后飞入）
     const phoneBtn = this._makeStageIconButton(
       ICONS.phone,
       '微聊',
@@ -516,37 +606,36 @@ export class HomeScene implements Scene {
       { badge: this._phoneBadge },
     );
     this._quickPhonePill.addChild(phoneBtn);
+    TutorialManager.registerTarget('home.side_phone', phoneBtn);
   }
 
-  /** 主舞台右侧常驻三大核心扩充玩法大图标：「研发」「操盘」「外勤」 */
+  /** 主舞台右侧常驻三大核心扩充玩法大图标：「研发」「操盘」「外勤」（随里程碑渐进开启并紧凑重排） */
   private _buildSideHub(): void {
-    const stepY = 108;
-
-    const labBtn = this._makeStageIconButton(
+    this._labBtn = this._makeStageIconButton(
       ICONS.sideLab,
       '研发',
       () => this._recipeLabSheet.open(),
       { badge: this._labBadge },
     );
-    labBtn.position.set(0, 0);
+    TutorialManager.registerTarget('home.side_lab', this._labBtn);
 
-    const stockBtn = this._makeStageIconButton(
-      ICONS.sideStock,
-      '操盘',
-      () => this._stockSheet.open(),
-      { dot: this._stockDot },
-    );
-    stockBtn.position.set(0, stepY);
-
-    const dispatchBtn = this._makeStageIconButton(
+    this._dispatchBtn = this._makeStageIconButton(
       ICONS.sideDispatch,
       '外勤',
       () => this._dispatchSheet.open(),
       { dot: this._dispatchDot },
     );
-    dispatchBtn.position.set(0, stepY * 2);
+    TutorialManager.registerTarget('home.side_dispatch', this._dispatchBtn);
 
-    this._sideHubLayer.addChild(labBtn, stockBtn, dispatchBtn);
+    this._stockBtn = this._makeStageIconButton(
+      ICONS.sideStock,
+      '操盘',
+      () => this._stockSheet.open(),
+      { dot: this._stockDot },
+    );
+    TutorialManager.registerTarget('home.side_stock', this._stockBtn);
+
+    this._sideHubLayer.addChild(this._labBtn, this._dispatchBtn, this._stockBtn);
   }
 
   private _buildBottomConsole(): void {
@@ -630,17 +719,17 @@ export class HomeScene implements Scene {
       this._upgradeSkill(e.global);
     });
 
-    // 3. 下层：5 大精品店导航栏（750px 均分 5 栏，大号珐琅图标 + 21px 高对比深可可字）
+    // 3. 下层：5 大精品店导航栏（未开放页签显示精致鎏金小锁头，点击弹出明确解锁提示）
     const W = Game.logicWidth;
-    const navDefs: [string, string, string, string, () => void][] = [
-      ['产业', ICONS.shop, ICONS.shopOff, '产业', () => { this._setActiveNav(0); this._shopSheet.open(); }],
-      ['伙伴', ICONS.rose, ICONS.roseOff, '伙伴', () => { this._setActiveNav(1); this._heroPage.open(); }],
-      ['店员', ICONS.staff, ICONS.staffOff, '店员', () => { this._setActiveNav(2); this._staffSheet.open(); }],
-      ['剧场', ICONS.story, ICONS.storyOff, '剧场', () => { this._setActiveNav(3); this._storySheet.open(); }],
-      ['衣橱', ICONS.wardrobe, ICONS.wardrobeOff, '衣橱', () => { this._setActiveNav(4); this._outfitSheet.open(); }],
+    const navDefs: [string, string, string, string, FeatureId | null, string, () => void][] = [
+      ['产业', ICONS.shop, ICONS.shopOff, '产业', 'nav_shop', 'home.nav_shop', () => { this._setActiveNav(0); this._shopSheet.open(); }],
+      ['伙伴', ICONS.rose, ICONS.roseOff, '伙伴', 'nav_hero', 'home.nav_hero', () => { this._setActiveNav(1); this._heroPage.open(); }],
+      ['店员', ICONS.staff, ICONS.staffOff, '店员', 'nav_staff', 'home.nav_staff', () => { this._setActiveNav(2); this._staffSheet.open(); }],
+      ['剧场', ICONS.story, ICONS.storyOff, '剧场', null, 'home.nav_story', () => { this._setActiveNav(3); this._storySheet.open(); }],
+      ['衣橱', ICONS.wardrobe, ICONS.wardrobeOff, '衣橱', 'nav_wardrobe', 'home.nav_wardrobe', () => { this._setActiveNav(4); this._outfitSheet.open(); }],
     ];
     const colW = W / navDefs.length;
-    navDefs.forEach(([key, onIco, offIco, title, onOpen], idx) => {
+    navDefs.forEach(([key, onIco, offIco, title, featureId, anchorId, onOpen], idx) => {
       const wrap = new PIXI.Container();
       wrap.position.set(colW * idx + colW / 2, 184);
 
@@ -664,7 +753,19 @@ export class HomeScene implements Scene {
       dot.position.set(30, -44);
       dot.visible = false;
 
-      wrap.addChild(activeBg, iconOn, iconOff, label, dot);
+      // 未开放状态的精致白瓷描金小锁章
+      const lockBadge = new PIXI.Container();
+      lockBadge.position.set(24, 4);
+      const lockRing = new PIXI.Graphics()
+        .lineStyle(1.8, 0xDFB870, 1)
+        .beginFill(0xFFFDF8, 0.96)
+        .drawCircle(0, 0, 14)
+        .endFill();
+      const lockIco = makeStickerSprite(ICONS.lock, 22, 22, true);
+      lockBadge.addChild(lockRing, lockIco);
+      lockBadge.visible = false;
+
+      wrap.addChild(activeBg, iconOn, iconOff, label, dot, lockBadge);
       wrap.eventMode = 'static';
       wrap.cursor = 'pointer';
       wrap.hitArea = new PIXI.Rectangle(-colW / 2, -62, colW, 124);
@@ -680,11 +781,16 @@ export class HomeScene implements Scene {
       wrap.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
         e.stopPropagation();
         AudioManager.play('ui_click');
+        if (featureId && !isFeatureUnlocked(GameState.save, featureId)) {
+          ToastManager.show(FEATURE_UNLOCK_META[featureId].lockToast);
+          return;
+        }
         onOpen();
       });
 
       this._navLayer.addChild(wrap);
-      this._navTabs.push({ wrap, activeBg, iconOn, iconOff, label, dot, key });
+      this._navTabs.push({ wrap, activeBg, iconOn, iconOff, label, dot, lockBadge, featureId, key });
+      TutorialManager.registerTarget(anchorId, wrap);
     });
     this._setActiveNav(0);
 
@@ -712,13 +818,80 @@ export class HomeScene implements Scene {
   }
 
   private _setActiveNav(index: number): void {
+    const save = GameState.save;
+    const targetUnlocked = !this._navTabs[index]?.featureId || isFeatureUnlocked(save, this._navTabs[index].featureId!);
+    const effectiveIdx = targetUnlocked ? index : -1;
+
     this._navTabs.forEach((t, idx) => {
-      const on = idx === index;
+      const unlocked = !t.featureId || isFeatureUnlocked(save, t.featureId);
+      const on = unlocked && idx === effectiveIdx;
       t.activeBg.visible = on;
       t.iconOn.visible = on;
       t.iconOff.visible = !on;
+      t.iconOff.alpha = unlocked ? 1 : 0.56;
+      t.label.alpha = unlocked ? 1 : 0.65;
       t.label.style.fill = on ? 0x4A2E14 : 0x6B523C;
+      t.lockBadge.visible = !unlocked;
+      if (!unlocked) t.dot.visible = false;
     });
+  }
+
+  /** 根据 7 阶段里程碑动态显隐侧边栏按钮并向上紧凑排列（杜绝未解锁留白空洞） */
+  private _syncFeatureVisibility(): void {
+    const save = GameState.save;
+    const W = Game.logicWidth;
+    const sideColX = 58;
+    const firstRowY = this._topDockY + 198;
+    const stepY = 108;
+
+    const welfareOpen = isFeatureUnlocked(save, 'side_welfare');
+    this._quickLeftPill.visible = welfareOpen;
+    this._quickLeftPill.position.set(sideColX, firstRowY);
+
+    const isDev = Platform.isDevtools || !Platform.isMinigame;
+    this._devGmPill.visible = isDev && !welfareOpen;
+    this._devGmPill.position.set(66, this._topDockY + 132);
+    this._quickDrawer.position.set(16, (welfareOpen ? firstRowY : this._topDockY + 110) + 58);
+
+    this._buyModePill.visible = isFeatureUnlocked(save, 'buy_mode');
+
+    // 右侧已解锁入口自动向上紧凑排布
+    const phoneOpen = isFeatureUnlocked(save, 'side_phone');
+    const labOpen = isFeatureUnlocked(save, 'side_lab');
+    const dispatchOpen = isFeatureUnlocked(save, 'side_dispatch');
+    const stockOpen = isFeatureUnlocked(save, 'side_stock');
+
+    this._quickPhonePill.visible = phoneOpen;
+    let rightRow = 0;
+    if (phoneOpen) {
+      this._quickPhonePill.position.set(W - sideColX, firstRowY + rightRow * stepY);
+      rightRow += 1;
+    }
+
+    this._sideHubLayer.position.set(W - sideColX, firstRowY);
+    if (this._labBtn) {
+      this._labBtn.visible = labOpen;
+      if (labOpen) {
+        this._labBtn.position.set(0, rightRow * stepY);
+        rightRow += 1;
+      }
+    }
+    if (this._dispatchBtn) {
+      this._dispatchBtn.visible = dispatchOpen;
+      if (dispatchOpen) {
+        this._dispatchBtn.position.set(0, rightRow * stepY);
+        rightRow += 1;
+      }
+    }
+    if (this._stockBtn) {
+      this._stockBtn.visible = stockOpen;
+      if (stockOpen) {
+        this._stockBtn.position.set(0, rightRow * stepY);
+        rightRow += 1;
+      }
+    }
+
+    this._relayoutEventPin(welfareOpen ? firstRowY + stepY : firstRowY);
   }
 
   private _setQuestIcon(done: boolean): void {
@@ -765,18 +938,11 @@ export class HomeScene implements Scene {
 
     // 垂挂鎏金章节牌 + 左右两侧大号彩绘图标列（无笨重横框）
     this._chapterTab.position.set(W / 2, topDockY + 132);
-    const sideColX = 58;
-    const firstRowY = topDockY + 198;
-    const stepY = 108;
-
-    this._quickLeftPill.position.set(sideColX, firstRowY);
-    this._quickDrawer.position.set(16, firstRowY + 58);
-    this._quickPhonePill.position.set(W - sideColX, firstRowY);
-    this._sideHubLayer.position.set(W - sideColX, firstRowY + stepY);
 
     // 3. 底部双层一体化操控台
     const consoleTop = bottom - CONSOLE_H;
     this._consoleTopY = consoleTop;
+    this._stageCenterAnchor.position.set(W / 2, Math.round((topDockY + 160 + consoleTop) * 0.52));
     this._stageMask.clear().beginFill(0xFFFFFF).drawRect(0, 0, W, consoleTop + 26).endFill();
     this._livingStage.setStageBounds(topDockY + 156, consoleTop + 22);
 
@@ -792,7 +958,7 @@ export class HomeScene implements Scene {
     this._feverBadge.position.set(W / 2, -24);
 
     this._relayoutOrders(consoleTop);
-    this._relayoutEventPin(topDockY + 306);
+    this._syncFeatureVisibility();
     this._drawFeverBadge();
   }
 
@@ -873,6 +1039,7 @@ export class HomeScene implements Scene {
     };
     this._orders.push(entry);
     this._ordersLayer.addChild(node);
+    TutorialManager.registerTarget('home.first_order', this._orders[0]?.node ?? null);
 
     this._placeOrder(entry, this._consoleTopY);
     node.scale.set(0.55);
@@ -904,11 +1071,13 @@ export class HomeScene implements Scene {
   private _collectOrder(entry: OrderBubble, globalPos: PIXI.Point): void {
     const idx = this._orders.indexOf(entry);
     if (idx >= 0) this._orders.splice(idx, 1);
+    TutorialManager.registerTarget('home.first_order', this._orders[0]?.node ?? null);
     const { amount, inspirationGained } = GameState.serveOrder();
     AudioManager.play('coin_gain');
     Platform.vibrateShort('light');
     this._livingStage.triggerJoyReaction(globalPos, this._walletGlobalPos(), 6);
-    const floatStr = inspirationGained > 0
+    const showInsp = inspirationGained > 0 && isFeatureUnlocked(GameState.save, 'side_lab');
+    const floatStr = showInsp
       ? `出单 +¥${formatMoney(amount)} · 灵感+1`
       : `出单 +¥${formatMoney(amount)}`;
     this._spawnFloatText(globalPos, floatStr, 0xFFF2B2, 28);
@@ -923,6 +1092,7 @@ export class HomeScene implements Scene {
 
   private _spawnStreetEvent(): void {
     if (this._pendingEvent) return;
+    if (!isFeatureUnlocked(GameState.save, 'street_event') || !GameState.isGuideCompleted('core_loop')) return;
     const ch = currentChapter(GameState.save.netWorth);
     const pool = STREET_EVENTS.filter((ev) => ch >= ev.minChapter);
     if (!pool.length) return;
@@ -987,9 +1157,10 @@ export class HomeScene implements Scene {
     Platform.vibrateShort('light');
     this._livingStage.triggerJoyReaction(e.global, this._walletGlobalPos(), res.crit ? 6 : 3);
 
+    const showInsp = res.inspirationGained > 0 && isFeatureUnlocked(GameState.save, 'side_lab');
     const text = res.crit
-      ? `✦ 暴击 +¥${formatMoney(res.amount)}${res.inspirationGained > 0 ? ' · 灵感+1' : ''}`
-      : res.inspirationGained > 0
+      ? `✦ 暴击 +¥${formatMoney(res.amount)}${showInsp ? ' · 灵感+1' : ''}`
+      : showInsp
         ? `+¥${formatMoney(res.amount)} · ✦灵感+1`
         : `+¥${formatMoney(res.amount)}`;
     const col = res.crit ? 0xFFE896 : 0xFFFFFF;
@@ -1256,9 +1427,10 @@ export class HomeScene implements Scene {
       && recommendDispatchTeam(save, getMissionOrFallback(save.dispatchBoard?.[0] ?? 'dp_osmanthus_pick')).length > 0;
     this._dispatchDot.visible = dispatchDone || canSendIdle;
 
+    this._syncFeatureVisibility();
     this._refreshQuest();
-    this._setNavDot('店员', staffHasAffordable());
-    this._setNavDot('伙伴', HEROES.some(heroHasNews));
+    this._setNavDot('店员', isFeatureUnlocked(save, 'nav_staff') && staffHasAffordable());
+    this._setNavDot('伙伴', isFeatureUnlocked(save, 'nav_hero') && HEROES.some(heroHasNews));
     this._setNavDot('剧场', !!pendingBattle || CHAPTERS.some((ch) => save.netWorth >= ch.unlockNetWorth && ch.videos.some((v) => !save.watched.includes(v))));
   }
 
@@ -1294,12 +1466,14 @@ export class HomeScene implements Scene {
         await playStorySequence(CHAPTERS[0].videos);
         GameState.setTutorialStep(1);
         this._spawnCustomerOrder();
-        ToastManager.show('轻触柜台或点单气泡，卖出第一份招牌甜品！', 'success');
+        this._spawnCustomerOrder();
+        this._refreshHud();
         return;
       }
       await this._offlinePopup();
     } finally {
       this._busy = false;
+      TutorialManager.refresh();
     }
   }
 

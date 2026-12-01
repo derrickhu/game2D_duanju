@@ -21,6 +21,11 @@ import { shopIncomeIn } from '../src/sim/economy.ts';
 import { currentStockPrice } from '../src/sim/stockSim.ts';
 import { claimQuest, currentQuest } from '../src/sim/quests.ts';
 import {
+  ALL_FEATURE_IDS,
+  isFeatureUnlocked,
+  syncNewlyUnlockedFeatures,
+} from '../src/sim/featureUnlocks.ts';
+import {
   bondBlockReason, crossedThresholds, currentChapter, effectiveBond,
   isVideoAdPending, isVideoUnlocked, nextGoal, unreadChatCount,
 } from '../src/sim/unlocks.ts';
@@ -215,7 +220,7 @@ test('店员批量升级、升星与团建加成', () => {
 test('主线任务含玫瑰奖励且 56 条后无缝衔接无限帝国任务', () => {
   const s = createSave(NOW);
   assert.equal(currentQuest(s)?.done, false);
-  for (let i = 0; i < 20; i++) tap(s, NOW, false);
+  for (let i = 0; i < 6; i++) tap(s, NOW, false);
   assert.equal(currentQuest(s)?.done, true);
   assert.equal(claimQuest(s), 200);
   assert.equal(s.roses, 1);
@@ -315,6 +320,80 @@ test('3回合商战三系克制倍率、商圈冠名加成与三选一检定/豪
   const gambleWin = resolveStreetEvent(s, STREET_EVENTS[0], 2, NOW, 0.01);
   assert.equal(gambleWin.won, true);
   assert.equal(gambleWin.feverTriggered, true);
+});
+
+test('渐进式 7 阶段功能开放、新手零断档资金链、老档无损回填与转生永久保留', () => {
+  const s = createSave(NOW);
+  // Stage 0：开局全部 11 个进阶/侧边功能均未解锁
+  for (const fid of ALL_FEATURE_IDS) {
+    assert.equal(isFeatureUnlocked(s, fid), false, `expected ${fid} locked on fresh save`);
+  }
+
+  // Step 1~3：制作 6 次甜品 -> 领首单 ¥200 -> 升手艺 Lv.2 (花 ¥50) -> 解锁「产业」且剩余现金 >= ¥100！
+  for (let i = 0; i < 6; i++) tap(s, NOW, false);
+  assert.equal(claimQuest(s), 200);
+  assert.equal(upgradeSkill(s, 1), true);
+  assert.ok(s.money >= 100);
+  const u1 = syncNewlyUnlockedFeatures(s);
+  assert.ok(u1.includes('nav_shop'));
+  assert.equal(isFeatureUnlocked(s, 'side_lab'), false);
+
+  // Step 4：花 ¥100 挂牌甜品摊 -> 解锁伙伴、微聊、店员，并完成 q1 (+¥300，立刻够 ¥250 招阿北！)
+  assert.ok(buyShop(s, 'stall', 1));
+  const u2 = syncNewlyUnlockedFeatures(s);
+  assert.ok(u2.includes('nav_hero') && u2.includes('side_phone') && u2.includes('nav_staff'));
+  assert.equal(claimQuest(s), 300);
+  assert.ok(s.money >= 250);
+
+  // Step 5：招阿北 -> 完成 q2 (+¥400) -> 委任驻店店长
+  assert.ok(upgradeStaff(s, 'abei', 1));
+  assert.equal(claimQuest(s), 400);
+  assert.ok(assignShopManager(s, 'stall', 'abei'));
+
+  // Stage 3：甜品摊升至 Lv.5 -> 解锁爆品研发、福利与档位胶囊
+  s.money += 1000;
+  assert.ok(buyShop(s, 'stall', 4));
+  const u3 = syncNewlyUnlockedFeatures(s);
+  assert.ok(u3.includes('side_lab') && u3.includes('side_welfare') && u3.includes('buy_mode'));
+  assert.equal(isFeatureUnlocked(s, 'side_dispatch'), false);
+
+  // Stage 4：打赢第 1 章商战 -> 解锁千金衣橱与街头奇遇
+  s.netWorth = 10_000;
+  clearChapterBattle(s, 1);
+  const u4 = syncNewlyUnlockedFeatures(s);
+  assert.ok(u4.includes('nav_wardrobe') && u4.includes('street_event'));
+
+  // Stage 5：录用第 2 位店员林栖 -> 解锁商业外勤
+  s.money += 5000;
+  assert.ok(upgradeStaff(s, 'linqi', 1));
+  const u5 = syncNewlyUnlockedFeatures(s);
+  assert.ok(u5.includes('side_dispatch'));
+  assert.equal(isFeatureUnlocked(s, 'side_stock'), false);
+
+  // Stage 6：身价达 10 万 -> 解锁晚星风投操盘
+  s.netWorth = 100_000;
+  const u6 = syncNewlyUnlockedFeatures(s);
+  assert.ok(u6.includes('side_stock'));
+
+  // 老存档无损兼容：不含 unlockedFeatures 的中期存档读入后自动补齐对应功能与已完成引导
+  const legacy = normalizeSave({
+    version: 1,
+    money: 50_000,
+    netWorth: 200_000,
+    shops: { stall: 12, dessert: 3 },
+    staff: { abei: 5, linqi: 2 },
+    clearedBattles: [1],
+  }, NOW);
+  assert.equal(legacy.unlockedFeatures.length, ALL_FEATURE_IDS.length);
+  assert.ok(legacy.completedGuides.includes('core_loop'));
+
+  // 终章转生第 2 季：保留全部已解锁功能，不逼老玩家重做新手期
+  s.netWorth = 1e11;
+  assert.equal(prestigeSeason(s, NOW), true);
+  assert.equal(s.season, 2);
+  for (const fid of ALL_FEATURE_IDS) {
+    assert.equal(isFeatureUnlocked(s, fid), true);
+  }
 });
 
 console.log(`\n${passed} passed`);

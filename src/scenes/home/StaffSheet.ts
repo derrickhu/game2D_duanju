@@ -18,10 +18,12 @@ import { OverlayManager } from '@/core/OverlayManager';
 import { ToastManager } from '@/core/ToastManager';
 import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
+import { TutorialManager } from '@/managers/TutorialManager';
 import {
   areaStaffMultiplier, resolveStaffBuyCount, staffIncomeIn,
   staffInArea, staffStar, staffUpgradeCost, staffUpgradeCostN,
 } from '@/sim/economy';
+import { isFeatureUnlocked } from '@/sim/featureUnlocks';
 import { formatMoney } from '@/sim/format';
 import { isStaffAvailable } from '@/sim/unlocks';
 import { Button } from '@/ui/Button';
@@ -94,6 +96,10 @@ export class StaffSheet extends PIXI.Container {
 
   get isOpen(): boolean {
     return this._isOpen;
+  }
+
+  get isPopupOpen(): boolean {
+    return this._popup.isOpen;
   }
 
   open(): void {
@@ -175,6 +181,7 @@ export class StaffSheet extends PIXI.Container {
 
     const back = makeBackButton(() => this.close(), '返回');
     back.position.set(PAD, y);
+    TutorialManager.registerTarget('staff_sheet.back_btn', back);
 
     const title = makeText('精英店员', 31, COLORS.ink, true);
     title.style.letterSpacing = 2;
@@ -291,9 +298,11 @@ export class StaffSheet extends PIXI.Container {
     if (tip.width > W - PAD * 2 - 310) tip.scale.set((W - PAD * 2 - 310) / tip.width);
     this._team.addChild(tip);
 
-    const buyBar = new BuyModeBar(206, 40, () => this.rebuild());
-    buyBar.position.set(W - PAD - 224, y + (TEAM_H - 40) / 2);
-    this._team.addChild(buyBar);
+    if (isFeatureUnlocked(save, 'buy_mode')) {
+      const buyBar = new BuyModeBar(206, 40, () => this.rebuild());
+      buyBar.position.set(W - PAD - 224, y + (TEAM_H - 40) / 2);
+      this._team.addChild(buyBar);
+    }
   }
 
   private _buildGrid(): void {
@@ -462,6 +471,9 @@ export class StaffSheet extends PIXI.Container {
     btn.setEnabled(save.money >= cost);
     card.addChild(btn);
     this._buttons.set(s.id, btn);
+    if (s.id === 'abei') {
+      TutorialManager.registerTarget('staff_sheet.hire_abei_btn', btn);
+    }
     return card;
   }
 
