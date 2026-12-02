@@ -14,11 +14,37 @@ import { EventBus } from '@/core/EventBus';
 import { Game } from '@/core/Game';
 import { SaveManager } from '@/managers/SaveManager';
 import * as A from '@/sim/actions';
-import { computeSynergies, incomePerSec, isFeverActive, type EmpireSynergies } from '@/sim/economy';
+import { computeSynergies, incomePerSec, isFeverActive, tapValue, type EmpireSynergies } from '@/sim/economy';
 import { syncNewlyUnlockedFeatures, type FeatureId } from '@/sim/featureUnlocks';
+import {
+  activateAutoTap,
+  activateMultiTap,
+  activeMultiTapMultiplier,
+  activeWheelMultiplier,
+  autoTapTimeLeftSec,
+  claimFortuneRush,
+  computeFortuneRushBase,
+  isAutoTapActive,
+  multiTapTimeLeftSec,
+  spinIncomeWheel,
+  wheelTimeLeftSec,
+  type WheelSpinResult,
+} from '@/sim/iaaBoostSim';
 import { claimQuest, currentQuest, type QuestProgress } from '@/sim/quests';
-import type { BuyMode, GameSave } from '@/sim/save';
+import {
+  claimCheckinToday,
+  claimDailyChest,
+  claimDailyTask,
+  claimOnlineMilestone,
+  recordDailyProgress,
+  resolveStagePartners,
+  tickOnlineSeconds,
+  type CheckinClaimResult,
+  type OnlineClaimResult,
+} from '@/sim/retentionSim';
+import type { BuyMode, GameSave, StagePartnerSlot } from '@/sim/save';
 import { crossedThresholds } from '@/sim/unlocks';
+import { IAA_BALANCE } from '@/data/balance';
 
 const AUTOSAVE_MS = 10_000;
 
@@ -26,6 +52,7 @@ class GameStateClass {
   private _lastSaveAt = 0;
   private _tapTimes: number[] = [];
   private _comboUntil = 0;
+  private _autoTapAcc = 0;
   private _started = false;
 
   get save(): GameSave {
@@ -34,6 +61,38 @@ class GameStateClass {
 
   get incomePerSec(): number {
     return incomePerSec(this.save, Date.now());
+  }
+
+  get tapValueNow(): number {
+    return tapValue(this.save, Date.now(), this.comboActive);
+  }
+
+  get wheelMult(): number {
+    return activeWheelMultiplier(this.save, Date.now());
+  }
+
+  get wheelLeftSec(): number {
+    return wheelTimeLeftSec(this.save, Date.now());
+  }
+
+  get multiTapMult(): number {
+    return activeMultiTapMultiplier(this.save, Date.now());
+  }
+
+  get multiTapLeftSec(): number {
+    return multiTapTimeLeftSec(this.save, Date.now());
+  }
+
+  get autoTapActive(): boolean {
+    return isAutoTapActive(this.save, Date.now());
+  }
+
+  get autoTapLeftSec(): number {
+    return autoTapTimeLeftSec(this.save, Date.now());
+  }
+
+  get activeStagePartners(): StagePartnerSlot[] {
+    return resolveStagePartners(this.save);
   }
 
   get synergies(): EmpireSynergies {
@@ -66,13 +125,22 @@ class GameStateClass {
     if (this._tapTimes.length >= BALANCE.comboTapsPerSec) {
       this._comboUntil = now + BALANCE.comboDurationSec * 1000;
     }
-    const r = this._mutate(() => A.tapInteractive(this.save, now, this.comboActive));
+    const r = this._mutate(() => {
+      const res = A.tapInteractive(this.save, now, this.comboActive);
+      recordDailyProgress(this.save, 'tap', 1, now);
+      return res;
+    });
     if (r.feverTriggered) EventBus.emit(EV.feverChanged, true);
     return r;
   }
 
   serveOrder(): { amount: number; feverTriggered: boolean; inspirationGained: number } {
-    const r = this._mutate(() => A.serveCustomerOrder(this.save, Date.now()));
+    const now = Date.now();
+    const r = this._mutate(() => {
+      const res = A.serveCustomerOrder(this.save, now);
+      recordDailyProgress(this.save, 'order', 1, now);
+      return res;
+    });
     if (r.feverTriggered) EventBus.emit(EV.feverChanged, true);
     return r;
   }
@@ -84,17 +152,33 @@ class GameStateClass {
   }
 
   buyShop(id: ShopId, count: number | 'max' | BuyMode = this.save.buyMode): A.BuyShopResult | null {
-    const r = this._mutate(() => A.buyShop(this.save, id, count));
+    const now = Date.now();
+    const r = this._mutate(() => {
+      const res = A.buyShop(this.save, id, count);
+      if (res) recordDailyProgress(this.save, 'upgrade', 1, now);
+      return res;
+    });
     if (r) {
       EventBus.emit(EV.shopChanged, id);
-      if (r.metHero) EventBus.emit(EV.heroChanged, r.metHero, true);
+      if (r.metHero) {
+        EventBus.emit(EV.heroChanged, r.metHero, true);
+        EventBus.emit(EV.stageConfigChanged);
+      }
     }
     return r;
   }
 
   upgradeStaff(id: StaffId, mode: number | BuyMode = this.save.buyMode): A.StaffUpgradeResult | null {
-    const r = this._mutate(() => A.upgradeStaff(this.save, id, mode));
-    if (r) EventBus.emit(EV.staffChanged, id, r);
+    const now = Date.now();
+    const r = this._mutate(() => {
+      const res = A.upgradeStaff(this.save, id, mode);
+      if (res) recordDailyProgress(this.save, 'upgrade', 1, now);
+      return res;
+    });
+    if (r) {
+      EventBus.emit(EV.staffChanged, id, r);
+      if (r.hired) EventBus.emit(EV.stageConfigChanged);
+    }
     return r;
   }
 
@@ -123,7 +207,12 @@ class GameStateClass {
   }
 
   upgradeSkill(mode: number | BuyMode = this.save.buyMode): boolean {
-    return this._mutate(() => A.upgradeSkill(this.save, mode));
+    const now = Date.now();
+    return this._mutate(() => {
+      const ok = A.upgradeSkill(this.save, mode);
+      if (ok) recordDailyProgress(this.save, 'upgrade', 1, now);
+      return ok;
+    });
   }
 
   investBond(heroId: HeroId): boolean {
@@ -165,8 +254,10 @@ class GameStateClass {
   craftRecipe(baseId: string, soulId: string, hypeId: string): A.CraftRecipeResult | null {
     const res = this._mutate(() => A.craftRecipe(this.save, baseId, soulId, hypeId));
     if (res) {
+      recordDailyProgress(this.save, 'interact', 1, Date.now());
       EventBus.emit(EV.recipeChanged);
       EventBus.emit(EV.shopChanged, null);
+      EventBus.emit(EV.retentionChanged);
       this.flush();
     }
     return res;
@@ -205,7 +296,9 @@ class GameStateClass {
   startDispatch(slotIdx: number, missionId: string, staffIds: StaffId[]): boolean {
     const ok = this._mutate(() => A.startStaffDispatch(this.save, slotIdx, missionId, staffIds, Date.now()));
     if (ok) {
+      recordDailyProgress(this.save, 'interact', 1, Date.now());
       EventBus.emit(EV.dispatchChanged);
+      EventBus.emit(EV.retentionChanged);
       this.flush();
     }
     return ok;
@@ -257,7 +350,9 @@ class GameStateClass {
   replyChat(threadId: string, optionIdx: 0 | 1): number {
     const roses = this._mutate(() => A.replyChat(this.save, threadId, optionIdx));
     if (roses > 0) {
+      recordDailyProgress(this.save, 'interact', 1, Date.now());
       EventBus.emit(EV.chatChanged);
+      EventBus.emit(EV.retentionChanged);
       this.flush();
     }
     return roses;
@@ -266,7 +361,9 @@ class GameStateClass {
   likeMoment(postId: string): number {
     const roses = this._mutate(() => A.likeMoment(this.save, postId));
     if (roses > 0) {
+      recordDailyProgress(this.save, 'interact', 1, Date.now());
       EventBus.emit(EV.chatChanged);
+      EventBus.emit(EV.retentionChanged);
       this.flush();
     }
     return roses;
@@ -300,6 +397,132 @@ class GameStateClass {
   startLiveBoost(): void {
     A.startLiveBoost(this.save, Date.now());
     EventBus.emit(EV.boostChanged);
+    this.flush();
+  }
+
+  // ---- P0 IAA 黄金 5 联与留存闭环 ----
+  fortuneRushBaseAmount(): number {
+    return computeFortuneRushBase(this.save, Date.now());
+  }
+
+  claimFortuneRush(multiplier: 1 | 10): number {
+    const now = Date.now();
+    const got = this._mutate(() => {
+      const amt = claimFortuneRush(this.save, now, multiplier);
+      if (multiplier === 10) recordDailyProgress(this.save, 'ad', 1, now);
+      return amt;
+    });
+    EventBus.emit(EV.iaaChanged);
+    EventBus.emit(EV.retentionChanged);
+    this.flush();
+    return got;
+  }
+
+  spinIncomeWheel(): WheelSpinResult {
+    const now = Date.now();
+    const res = this._mutate(() => {
+      const r = spinIncomeWheel(this.save, now);
+      recordDailyProgress(this.save, 'ad', 1, now);
+      return r;
+    });
+    EventBus.emit(EV.boostChanged);
+    EventBus.emit(EV.iaaChanged);
+    EventBus.emit(EV.retentionChanged);
+    this.flush();
+    return res;
+  }
+
+  activateMultiTap(mode: 'free' | 'ad'): { mult: number; durationSec: number } {
+    const now = Date.now();
+    const res = this._mutate(() => {
+      const r = activateMultiTap(this.save, mode, now);
+      if (mode === 'ad') recordDailyProgress(this.save, 'ad', 1, now);
+      return r;
+    });
+    EventBus.emit(EV.iaaChanged);
+    EventBus.emit(EV.retentionChanged);
+    this.flush();
+    return res;
+  }
+
+  activateAutoTap(): { durationSec: number } {
+    const now = Date.now();
+    const res = this._mutate(() => {
+      const r = activateAutoTap(this.save, now);
+      recordDailyProgress(this.save, 'ad', 1, now);
+      return r;
+    });
+    EventBus.emit(EV.iaaChanged);
+    EventBus.emit(EV.retentionChanged);
+    this.flush();
+    return res;
+  }
+
+  claimCheckin(mult: 1 | 2 = 1): CheckinClaimResult | null {
+    const now = Date.now();
+    const res = this._mutate(() => {
+      const r = claimCheckinToday(this.save, now, mult);
+      if (r && mult === 2) recordDailyProgress(this.save, 'ad', 1, now);
+      return r;
+    });
+    if (res) {
+      EventBus.emit(EV.retentionChanged);
+      EventBus.emit(EV.saveChanged);
+      this.flush();
+    }
+    return res;
+  }
+
+  claimOnlineReward(idx: number, mult: 1 | 2 = 1): OnlineClaimResult | null {
+    const now = Date.now();
+    const res = this._mutate(() => {
+      const r = claimOnlineMilestone(this.save, idx, now, mult);
+      if (r && mult === 2) recordDailyProgress(this.save, 'ad', 1, now);
+      return r;
+    });
+    if (res) {
+      EventBus.emit(EV.retentionChanged);
+      EventBus.emit(EV.iaaChanged);
+      this.flush();
+    }
+    return res;
+  }
+
+  claimDailyTask(taskId: string): { cash: number; roses: number; activity: number } | null {
+    const now = Date.now();
+    const res = this._mutate(() => claimDailyTask(this.save, taskId, now));
+    if (res) {
+      EventBus.emit(EV.retentionChanged);
+      this.flush();
+    }
+    return res;
+  }
+
+  claimDailyChest(threshold: number): { cash: number; roses: number; inspiration: number } | null {
+    const now = Date.now();
+    const res = this._mutate(() => claimDailyChest(this.save, threshold, now));
+    if (res) {
+      EventBus.emit(EV.retentionChanged);
+      this.flush();
+    }
+    return res;
+  }
+
+  recordDailyInteract(): void {
+    recordDailyProgress(this.save, 'interact', 1, Date.now());
+    EventBus.emit(EV.retentionChanged);
+  }
+
+  setStagePartners(slots: StagePartnerSlot[]): void {
+    this.save.stagePartners = slots.slice(0, 2);
+    this.save.stagePartnersManual = true;
+    EventBus.emit(EV.stageConfigChanged);
+    this.flush();
+  }
+
+  setStageDanceOn(on: boolean): void {
+    this.save.stageDanceOn = on;
+    EventBus.emit(EV.stageConfigChanged);
     this.flush();
   }
 
@@ -384,12 +607,32 @@ class GameStateClass {
 
   private _update(dtSec: number): void {
     const dt = Math.min(dtSec, 1);
+    const now = Date.now();
     const prevStockTick = this.save.stockNextTickAt;
-    this._mutate(() => A.tick(this.save, dt, Date.now()));
+    this._mutate(() => {
+      A.tick(this.save, dt, now);
+      tickOnlineSeconds(this.save, dt, now);
+    });
     if (this.save.stockNextTickAt !== prevStockTick) {
       EventBus.emit(EV.stockChanged);
     }
-    if (Date.now() - this._lastSaveAt > AUTOSAVE_MS) this.flush();
+    // 自动营业管家脉冲：每秒自动触发 5 次真实点击产金 + 派发舞台撒钱动效事件
+    if (isAutoTapActive(this.save, now)) {
+      this._autoTapAcc += dt;
+      const interval = 1 / IAA_BALANCE.autoTapRatePerSec;
+      while (this._autoTapAcc >= interval) {
+        this._autoTapAcc -= interval;
+        const r = this._mutate(() => {
+          const tapRes = A.tapInteractive(this.save, now, false);
+          recordDailyProgress(this.save, 'tap', 1, now);
+          return tapRes;
+        });
+        EventBus.emit(EV.autoTapPulse, r);
+      }
+    } else {
+      this._autoTapAcc = 0;
+    }
+    if (now - this._lastSaveAt > AUTOSAVE_MS) this.flush();
   }
 
   private _mutate<T>(fn: () => T): T {

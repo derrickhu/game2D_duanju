@@ -22,4 +22,8 @@ export const EV = {
   featureUnlocked: 'feature:unlocked',
   tutorialStepChanged: 'tutorial:stepChanged',
   tutorialCompleted: 'tutorial:completed',
+  iaaChanged: 'iaa:changed',
+  retentionChanged: 'retention:changed',
+  stageConfigChanged: 'stage:configChanged',
+  autoTapPulse: 'stage:autoTapPulse',
 } as const;

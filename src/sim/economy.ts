@@ -4,6 +4,7 @@ import { STAFF, staffById, type StaffId } from '../data/staff.ts';
 import { heroById, heroForShop, type HeroId } from '../data/story.ts';
 import { AREAS, SHOPS, shopById, type AreaId, type ShopDef, type ShopId } from '../data/world.ts';
 import { shopManagerMultiplier } from './dispatchSim.ts';
+import { activeMultiTapMultiplier, activeWheelMultiplier } from './iaaBoostSim.ts';
 import { computeRecipeBuffs } from './recipeSim.ts';
 import type { BuyMode, GameSave } from './save.ts';
 import { effectiveBond, unlockedOutfits } from './unlocks.ts';
@@ -148,6 +149,8 @@ export function activeBoostMultiplier(save: GameSave, now: number): number {
   const syn = computeSynergies(save);
   let mult = 1;
   if (now < save.boostUntil) mult *= BALANCE.liveBoostMultiplier + syn.feverBonus * 0.5;
+  const wheelMult = activeWheelMultiplier(save, now);
+  if (wheelMult > 1) mult *= wheelMult;
   if (isFeverActive(save, now)) mult *= BALANCE.feverBaseMultiplier + syn.feverBonus;
   return mult;
 }
@@ -310,7 +313,11 @@ export function resolveSkillBuyCount(save: GameSave, mode: BuyMode | number): nu
 export function tapValue(save: GameSave, now: number, combo: boolean): number {
   const syn = computeSynergies(save);
   const raw = skillValue(save.skillLevel) * syn.empireMult + baseIncomePerSec(save) * syn.tapShare;
-  return raw * syn.tapMult * activeBoostMultiplier(save, now) * (combo ? BALANCE.comboMultiplier : 1);
+  return raw
+    * syn.tapMult
+    * activeBoostMultiplier(save, now)
+    * activeMultiTapMultiplier(save, now)
+    * (combo ? BALANCE.comboMultiplier : 1);
 }
 
 /** 升下一级羁绊所需的心动玫瑰数量 */

@@ -91,3 +91,27 @@ export const BOND_LEVELS = [
 ] as const;
 
 export const MAX_BOND = BOND_LEVELS.length;
+
+/** P0 高转化 IAA 变现参数（十倍离线/十倍财神/2~10倍收益转盘/连点器/自动营业） */
+export const IAA_BALANCE = {
+  offlineAdMultiplier: 10,
+  rushOrderAdMultiplier: 10,
+  /** 财神急单今日累计 5 档阶梯增幅（每档递增） */
+  rushTierBonus: [0, 0.2, 0.5, 0.8, 1.2] as readonly number[],
+  /** 8 格收益飙升转盘倍率 */
+  wheelSlices: [2, 3, 4, 5, 6, 7, 8, 10] as readonly number[],
+  /** 转盘等级（Lv.1~Lv.5）每升 1 级需累计抽取次数 */
+  wheelSpinsPerLevel: 2,
+  wheelMaxLevel: 5,
+  /** 转盘基础持续时间（秒），每升一级 +45 秒 */
+  wheelBaseDurationSec: 300,
+  wheelDurationPerLevelSec: 45,
+  /** 连点器：免费 2 倍（120s），看广告升级 4 倍（240s） */
+  multiTapFreeDurationSec: 120,
+  multiTapAdDurationSec: 240,
+  multiTapFreeMult: 2,
+  multiTapAdMult: 4,
+  /** 自动营业管家：看广告开启 300s，每秒自动 5 次点击 */
+  autoTapDurationSec: 300,
+  autoTapRatePerSec: 5,
+} as const;

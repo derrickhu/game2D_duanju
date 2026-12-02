@@ -59,6 +59,21 @@ function shortUnlockTag(fullHint: string): string {
   return fullHint.replace(/^开/, '').replace(/后相遇$/, '解锁');
 }
 
+/** 根据男主专属特权类型与当前羁绊等级，计算可视化核心属性数值 */
+function formatHeroSkillValue(skill: HeroDef['skill'], level: number): string {
+  const lv = Math.max(0, level);
+  switch (skill.kind) {
+    case 'autoTap':
+      return `+${lv * skill.perBond}次/秒`;
+    case 'shopDiscount':
+      return `-${Math.round(lv * skill.perBond * 100)}%`;
+    case 'offlineBoost':
+      return `+${Math.round(lv * skill.perBond * 100)}% · +${lv * 30}分`;
+    default:
+      return `+${Math.round(lv * skill.perBond * 100)}%`;
+  }
+}
+
 export class HeroPage extends Page {
   private readonly _figure = new PIXI.Sprite();
   private readonly _stage = new PIXI.Graphics();
@@ -345,33 +360,83 @@ export class HeroPage extends Page {
     this._info.addChild(stage);
     y += 34;
 
-    // 4. 鎏金丝缎特权铭牌
+    // 4. 重点人物属性 · 专属特权展示卡（直接呈现当前生效数值 + 下一级成长预览 + 完整机制说明，告别二级隐藏按钮！）
+    const perkH = 122;
     const skillBox = new PIXI.Container();
     skillBox.position.set(ix, y);
     if (dark) {
-      const sb = new PIXI.Graphics();
-      drawNoirCard(sb, 0, 0, iw, 44, 22, 0.85);
+      const sb = new PIXI.Graphics()
+        .lineStyle(1.6, COLORS.champagne, 0.85)
+        .beginFill(0x361B2A, 0.92)
+        .drawRoundedRect(0, 0, iw, perkH, 18)
+        .endFill();
       skillBox.addChild(sb);
     } else {
-      skillBox.addChild(makeRibbonBanner(iw, 44, false));
+      const sb = new PIXI.Graphics()
+        .lineStyle(1.8, 0xE2BA78, 0.96)
+        .beginFill(0xFFF6E8, 0.98)
+        .drawRoundedRect(0, 0, iw, perkH, 18)
+        .endFill()
+        .beginFill(0xFCE7CC, 0.62)
+        .drawRoundedRect(2, 2, iw - 4, 38, 16)
+        .endFill();
+      skillBox.addChild(sb);
     }
+
+    // 4a. 顶部标题行：星标 + 专属特权名 + 右侧生效等级状态签
     const starG = new PIXI.Graphics();
-    drawDiamondStar(starG, 22, 22, 5.5, dark ? COLORS.champagne : 0xC88A32, 0.95);
-    const skillTxt = makeText(`特权「${hero.skill.name}」`, 18, dark ? COLORS.champagne : COLORS.goldDeep, true);
-    skillTxt.anchor.set(0, 0.5);
-    skillTxt.position.set(36, 22);
-    const moreTxt = makeText('详情 ▸', 15, dark ? COLORS.textOnGlassSoft : COLORS.inkSoft, true);
-    moreTxt.anchor.set(1, 0.5);
-    moreTxt.position.set(iw - 18, 22);
-    skillBox.addChild(starG, skillTxt, moreTxt);
-    skillBox.eventMode = 'static';
-    skillBox.cursor = 'pointer';
-    skillBox.on('pointertap', () => {
-      AudioManager.play('ui_click');
-      ToastManager.show(`${hero.skill.name}：${hero.skill.desc}`);
-    });
+    drawDiamondStar(starG, 20, 21, 5.5, dark ? COLORS.champagne : 0xC87A19, 0.98);
+    const skillTitle = makeText(`专属特权 · ${hero.skill.name}`, 18, dark ? COLORS.champagne : 0x7A360F, true);
+    skillTitle.anchor.set(0, 0.5);
+    skillTitle.position.set(34, 21);
+
+    const statusStr = bond >= MAX_BOND
+      ? `Lv.${bond} 满级`
+      : bond > 0
+        ? `Lv.${bond} 生效中`
+        : '邂逅解锁';
+    const statusTxt = makeText(statusStr, 13, bond > 0 ? 0xFFFFFF : (dark ? COLORS.textOnGlassSoft : COLORS.inkSoft), true);
+    statusTxt.anchor.set(0.5);
+    const badgeW = Math.max(76, statusTxt.width + 18);
+    const statusPill = new PIXI.Graphics()
+      .beginFill(bond > 0 ? (bond >= MAX_BOND ? 0xD4881C : COLORS.mint) : (dark ? 0x4A2B3B : 0xE8D8C3), 0.95)
+      .drawRoundedRect(iw - badgeW - 10, 8, badgeW, 25, 12.5)
+      .endFill();
+    statusTxt.position.set(iw - badgeW / 2 - 10, 20.5);
+    if (skillTitle.width > iw - badgeW - 52) skillTitle.scale.set((iw - badgeW - 52) / skillTitle.width);
+    skillBox.addChild(starG, skillTitle, statusPill, statusTxt);
+
+    // 4b. 核心生效数值高光行（玩家一眼看懂该男主的实际战力收益与升星成长）
+    const curVal = formatHeroSkillValue(hero.skill, Math.max(1, bond));
+    const maxVal = formatHeroSkillValue(hero.skill, MAX_BOND);
+    const statLineStr = bond > 0
+      ? (bond < MAX_BOND
+        ? `当前生效 ${curVal}   →   下级 ${formatHeroSkillValue(hero.skill, bond + 1)}`
+        : `当前生效 ${curVal}（已达满级巅峰）`)
+      : `初始 ${curVal}   ·   满级可达 ${maxVal}`;
+    const statLine = makeText(
+      statLineStr,
+      17,
+      bond > 0 ? (dark ? 0xFFD97D : COLORS.roseDeep) : (dark ? COLORS.champagne : COLORS.goldDeep),
+      true,
+    );
+    statLine.anchor.set(0, 0.5);
+    statLine.position.set(14, 56);
+    if (statLine.width > iw - 28) statLine.scale.set((iw - 28) / statLine.width);
+    skillBox.addChild(statLine);
+
+    // 4c. 完整特权机制说明（2 行自动换行，绝不截断、无需点击弹窗查看）
+    const descTxt = makeText(hero.skill.desc, 15, dark ? COLORS.textOnGlass : COLORS.inkSoft, false);
+    descTxt.style.wordWrap = true;
+    descTxt.style.wordWrapWidth = iw - 28;
+    descTxt.style.breakWords = true;
+    descTxt.style.lineHeight = 20;
+    descTxt.anchor.set(0, 0);
+    descTxt.position.set(14, 74);
+    skillBox.addChild(descTxt);
+
     this._info.addChild(skillBox);
-    y += 54;
+    y += perkH + 12;
 
     // 5. 丝缎切换双栏标签
     this._layoutTabs(hero, ix, y, iw);

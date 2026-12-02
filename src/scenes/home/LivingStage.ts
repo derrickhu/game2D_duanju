@@ -1,18 +1,20 @@
 /**
- * 主舞台（v9 原设场景 `scene_<id>.jpg` + 原设站立立绘 `suwan_<id>.png` + 柔光氛围与金币粒子）：
- * - 100% 保持苏晚原设韩漫半厚涂立绘比例与五官，与男主立绘画风完全统一，零重绘走形；
- * - 叠加自然呼吸轻盈起伏、点触回弹、丁达尔柔光束、星尘微粒与抛物线飞入钱包的金币粒子。
+ * 主舞台（v17 纯净女主 C 位高清舞台）：
+ * 1. 核心女主采用 `AnimatedFrameActor`：全 9 套服装 100% 保留 1335px 锐利原画立绘 + 像素级自然眨眼局部贴片 + 极轻盈端庄呼吸（零摇晃、零怪异手势）；
+ * 2. 首页纯粹展示苏晚单人 C 位，不堆叠陪站男主，画面高级通透；
+ * 3. 对象池物理撒钱喷泉 + 金色冲击波 + 3D 翻滚钞票/星钻/花瓣 + 暴击屏幕微震。
  */
 import * as PIXI from 'pixi.js';
 import {
-  ICONS,
+  P0_ASSETS,
   outfitFigurePath,
   outfitScenePath,
 } from '@/data/art';
 import { Game } from '@/core/Game';
 import type { OutfitId } from '@/data/world';
+import { AnimatedFrameActor } from './AnimatedFrameActor';
 import { drawDiamondStar } from '@/ui/EditorialIcons';
-import { makeStickerSprite, verticalGradientTexture } from '@/ui/theme';
+import { verticalGradientTexture } from '@/ui/theme';
 import { applyFit, fitCover, gameTexture, isTextureReady, whenTextureReady } from '@/utils/assets';
 
 interface Mote {
@@ -25,36 +27,58 @@ interface Mote {
   maxAlpha: number;
 }
 
-interface FlyingCoin {
+interface BurstParticle {
   sp: PIXI.Sprite;
-  t: number;
-  dur: number;
-  x0: number;
-  y0: number;
-  cx: number;
-  cy: number;
-  x1: number;
-  y1: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rotSpeed: number;
+  flipPhase: number;
+  flipSpeed: number;
+  baseScale: number;
+  life: number;
+  maxLife: number;
+  /** 若设置目标钱包坐标，则到达抛物线顶点后向顶部现金槽加速吸纳 */
+  targetX?: number;
+  targetY?: number;
+  homing: boolean;
 }
 
+interface ShockRing {
+  g: PIXI.Graphics;
+  t: number;
+  dur: number;
+  maxR: number;
+  color: number;
+}
+
+const GRAVITY = 1580;
+const MAX_PARTICLES = 56;
+
 export class LivingStage extends PIXI.Container {
+  private readonly _shakeRoot = new PIXI.Container();
   private readonly _bgSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
   private readonly _backGlow = new PIXI.Graphics();
   private readonly _sunRay = new PIXI.Sprite();
-  private readonly _figureWrap = new PIXI.Container();
-  private readonly _figure = new PIXI.Sprite(PIXI.Texture.EMPTY);
+  private readonly _figureShadow = new PIXI.Graphics();
+  private readonly _figureActor = new AnimatedFrameActor();
   private readonly _vfxLayer = new PIXI.Container();
-  private readonly _coinLayer = new PIXI.Container();
+  private readonly _ringLayer = new PIXI.Container();
+  private readonly _particleLayer = new PIXI.Container();
 
   private _outfit: OutfitId = 'tee';
   private _time = 0;
   private _figureBaseY = 1120;
-  private _figureBaseScale = 1;
   private _stageTop = 196;
   private _stageBottom = 1110;
+  private _shakeTimer = 0;
+  private _shakeMag = 0;
 
   private readonly _motes: Mote[] = [];
-  private readonly _coins: FlyingCoin[] = [];
+  private readonly _particles: BurstParticle[] = [];
+  private readonly _rings: ShockRing[] = [];
+  private _onCoinArriveWallet: (() => void) | null = null;
 
   constructor(onStageTap: (e: PIXI.FederatedPointerEvent) => void) {
     super();
@@ -62,22 +86,27 @@ export class LivingStage extends PIXI.Container {
     this._sunRay.texture = verticalGradientTexture(0xFFF6D2, 0xFFE8A3, 0xFFE8A3, 64);
     this._sunRay.anchor.set(0.5, 0);
     this._sunRay.rotation = -0.32;
-    this._sunRay.alpha = 0.11;
+    this._sunRay.alpha = 0.13;
     this._sunRay.blendMode = PIXI.BLEND_MODES.ADD;
 
-    this._figure.anchor.set(0.5, 1);
-    this._figureWrap.addChild(this._figure);
-
-    this.addChild(
+    this._shakeRoot.addChild(
       this._bgSprite,
       this._sunRay,
       this._backGlow,
-      this._figureWrap,
+      this._figureShadow,
+      this._figureActor,
       this._vfxLayer,
-      this._coinLayer,
+      this._ringLayer,
+      this._particleLayer,
     );
+    this.addChild(this._shakeRoot);
 
     this._initMotes();
+    // 预热 P0 喷泉粒子贴图
+    gameTexture(P0_ASSETS.fxCashBundle);
+    gameTexture(P0_ASSETS.fxGoldGem);
+    gameTexture(P0_ASSETS.fxRosePetal);
+    gameTexture(P0_ASSETS.fxStarSpark);
 
     this.eventMode = 'static';
     this.cursor = 'pointer';
@@ -85,13 +114,29 @@ export class LivingStage extends PIXI.Container {
   }
 
   get figureTexture(): PIXI.Texture {
-    return this._figure.texture;
+    return this._figureActor.fallbackTexture;
+  }
+
+  get isDynamicActive(): boolean {
+    return this._figureActor.isDynamicActive;
+  }
+
+  setCoinArriveCallback(cb: (() => void) | null): void {
+    this._onCoinArriveWallet = cb;
   }
 
   setStageBounds(top: number, bottom: number): void {
     this._stageTop = top;
     this._stageBottom = bottom;
-    this._layoutFigure();
+    this._layoutFigures();
+  }
+
+  setDanceEnabled(enabled: boolean): void {
+    this._figureActor.setDanceEnabled(enabled);
+  }
+
+  setFeverActive(active: boolean): void {
+    this._figureActor.setFeverDance(active);
   }
 
   setOutfit(id: OutfitId, onFigureReady?: (tex: PIXI.Texture) => void): void {
@@ -106,21 +151,14 @@ export class LivingStage extends PIXI.Container {
       this._bgSprite.texture = tex;
       this.relayout();
     };
-
-    const applyFig = (): void => {
-      if (this.destroyed || this._outfit !== id) return;
-      const tex = gameTexture(figPath);
-      if (!isTextureReady(tex)) return;
-      this._figure.texture = tex;
-      this._layoutFigure();
-      onFigureReady?.(tex);
-    };
-
     if (isTextureReady(gameTexture(bgPath))) applyBg();
     else whenTextureReady(bgPath, applyBg);
 
-    if (isTextureReady(gameTexture(figPath))) applyFig();
-    else whenTextureReady(figPath, applyFig);
+    this._figureActor.loadOutfit(id, figPath, (tex) => {
+      this._layoutFigures();
+      onFigureReady?.(tex);
+    });
+    this._layoutFigures();
   }
 
   relayout(): void {
@@ -133,76 +171,97 @@ export class LivingStage extends PIXI.Container {
     }
 
     this._sunRay.position.set(W * 0.24, -40);
-    this._sunRay.width = W * 0.52;
-    this._sunRay.height = H * 0.56;
+    this._sunRay.width = W * 0.54;
+    this._sunRay.height = H * 0.58;
 
     this._backGlow.clear()
-      .beginFill(0xFFF3D1, 0.09)
-      .drawEllipse(W / 2, (this._stageTop + this._stageBottom) * 0.48, 210, 340)
+      .beginFill(0xFFF3D1, 0.14)
+      .drawEllipse(W / 2, (this._stageTop + this._stageBottom) * 0.46, 230, 350)
       .endFill();
 
-    this._layoutFigure();
+    this._layoutFigures();
   }
 
-  private _layoutFigure(): void {
+  private _layoutFigures(): void {
     const W = Game.logicWidth;
     const stageH = Math.max(360, this._stageBottom - this._stageTop);
-    // 让全身立绘小腿下部自然衔接到双层底栏后方，上半身与面部在中央通透呈现
-    const targetH = Math.min(stageH * 1.16, 1140);
-    const headTopY = this._stageTop + Math.max(12, stageH * 0.03);
+    const targetH = Math.min(stageH * 1.12, 1080);
+    const headTopY = this._stageTop + Math.max(18, stageH * 0.04);
 
-    if (isTextureReady(this._figure.texture)) {
-      const tex = this._figure.texture;
-      const scale = Math.min(targetH / tex.height, (W - 200) / tex.width);
-      this._figureBaseScale = scale;
-      this._figure.scale.set(scale);
-      this._figureBaseY = headTopY + tex.height * scale;
-      this._figureWrap.position.set(W / 2, this._figureBaseY);
+    this._figureActor.setLayoutConstraints(targetH, W - 210);
+    this._figureBaseY = headTopY + targetH;
+    this._figureActor.position.set(W / 2, this._figureBaseY);
+
+    this._figureShadow.clear()
+      .beginFill(0x2B1910, 0.26)
+      .drawEllipse(W / 2, this._figureBaseY - 12, 108, 22)
+      .endFill();
+  }
+
+  /** 点击主舞台/接待顾客/自动营业脉冲：触发柔和微响应 + 物理钞票喷泉 + 冲击波 */
+  triggerJoyReaction(
+    globalPos?: PIXI.Point,
+    walletTarget?: PIXI.Point,
+    burstCount = 8,
+    isCrit = false,
+  ): void {
+    this._figureActor.triggerTapCheer();
+
+    if (isCrit) {
+      this._shakeTimer = 0.13;
+      this._shakeMag = 4.2;
     } else {
-      this._figureBaseY = headTopY + targetH;
-      this._figureWrap.position.set(W / 2, this._figureBaseY);
+      this._shakeTimer = Math.max(this._shakeTimer, 0.06);
+      this._shakeMag = Math.max(this._shakeMag, 1.4);
+    }
+
+    const W = Game.logicWidth;
+    const origin = globalPos
+      ? this.toLocal(globalPos)
+      : new PIXI.Point(W * (0.42 + Math.random() * 0.16), (this._stageTop + this._stageBottom) * 0.48);
+    const dst = walletTarget ? this.toLocal(walletTarget) : undefined;
+
+    this._spawnShockRing(origin.x, origin.y, isCrit ? 0xFFD95A : 0xFFE8A3, isCrit ? 128 : 84);
+    if (burstCount > 0) {
+      this._spawnFountain(origin.x, origin.y, dst, Math.max(4, burstCount), isCrit);
     }
   }
 
-  triggerJoyReaction(globalPos?: PIXI.Point, walletTarget?: PIXI.Point, coinCount = 4): void {
-    // 轻盈回弹缩放（保持五官与原画 100% 锐利不走形）
-    this._figure.scale.set(this._figureBaseScale * 0.978, this._figureBaseScale * 1.015);
-    let elapsed = 0;
-    const restore = (): void => {
-      if (this._figure.destroyed) return;
-      elapsed += Game.ticker.deltaMS / 1000 / 0.18;
-      if (elapsed >= 1) {
-        Game.ticker.remove(restore);
-        this._figure.scale.set(this._figureBaseScale);
-        return;
-      }
-      const u = 1 - (1 - elapsed) * (1 - elapsed);
-      this._figure.scale.set(
-        this._figureBaseScale * (0.978 + 0.022 * u),
-        this._figureBaseScale * (1.015 - 0.015 * u),
-      );
-    };
-    Game.ticker.remove(restore);
-    Game.ticker.add(restore);
+  /** 手艺升级 / 大奖中奖触发双倍喷泉礼花 */
+  triggerUpgradeCelebration(globalPos?: PIXI.Point, walletTarget?: PIXI.Point): void {
+    this._figureActor.triggerUpgradeJoy();
+    this._shakeTimer = 0.16;
+    this._shakeMag = 4.8;
 
-    if (globalPos) {
-      const local = this.toLocal(globalPos);
-      this._spawnSparkleBurst(local.x, local.y);
-      if (walletTarget && coinCount > 0) {
-        const dst = this.toLocal(walletTarget);
-        this._spawnCoins(local.x, local.y, dst.x, dst.y, coinCount);
-      }
-    }
+    const W = Game.logicWidth;
+    const origin = globalPos
+      ? this.toLocal(globalPos)
+      : new PIXI.Point(W / 2, (this._stageTop + this._stageBottom) * 0.45);
+    const dst = walletTarget ? this.toLocal(walletTarget) : undefined;
+    this._spawnShockRing(origin.x, origin.y, 0xFFB800, 160);
+    this._spawnFountain(origin.x, origin.y, dst, 16, true);
   }
 
   update(dt: number): void {
     const clampedDt = Math.min(dt, 0.05);
     this._time += clampedDt;
 
-    // 柔和呼吸起伏
-    this._figureWrap.y = this._figureBaseY + Math.sin(this._time * 2.05) * 2.6;
-    this._sunRay.alpha = 0.09 + Math.sin(this._time * 1.1) * 0.03;
+    this._figureActor.update(clampedDt);
+    this._sunRay.alpha = 0.10 + Math.sin(this._time * 1.2) * 0.04;
 
+    // 暴击/升级屏幕短促微震
+    if (this._shakeTimer > 0) {
+      this._shakeTimer = Math.max(0, this._shakeTimer - clampedDt);
+      const decay = this._shakeTimer / 0.16;
+      this._shakeRoot.position.set(
+        (Math.random() - 0.5) * 2 * this._shakeMag * decay,
+        (Math.random() - 0.5) * 2 * this._shakeMag * decay,
+      );
+    } else if (this._shakeRoot.x !== 0 || this._shakeRoot.y !== 0) {
+      this._shakeRoot.position.set(0, 0);
+    }
+
+    // 漂浮星尘微粒
     const W = Game.logicWidth;
     const H = Game.logicHeight;
     for (const m of this._motes) {
@@ -215,91 +274,140 @@ export class LivingStage extends PIXI.Container {
       m.g.alpha = m.maxAlpha * (0.55 + 0.45 * Math.sin(this._time * 2.6 + m.phase));
     }
 
-    for (let i = this._coins.length - 1; i >= 0; i--) {
-      const c = this._coins[i];
-      c.t += clampedDt / c.dur;
-      if (c.t >= 1) {
-        c.sp.destroy();
-        this._coins.splice(i, 1);
+    // 金色冲击波环扩散
+    for (let i = this._rings.length - 1; i >= 0; i--) {
+      const r = this._rings[i];
+      r.t += clampedDt / r.dur;
+      if (r.t >= 1) {
+        r.g.destroy();
+        this._rings.splice(i, 1);
         continue;
       }
-      const u = 1 - (1 - c.t) * (1 - c.t);
-      const inv = 1 - u;
-      c.sp.position.set(
-        inv * inv * c.x0 + 2 * inv * u * c.cx + u * u * c.x1,
-        inv * inv * c.y0 + 2 * inv * u * c.cy + u * u * c.y1,
-      );
-      c.sp.rotation += 8 * clampedDt;
-      c.sp.alpha = c.t > 0.82 ? (1 - c.t) / 0.18 : 1;
+      const ease = 1 - (1 - r.t) * (1 - r.t);
+      const rad = 16 + r.maxR * ease;
+      const alpha = (1 - r.t) * 0.85;
+      r.g.clear()
+        .lineStyle(5 * (1 - r.t * 0.6), r.color, alpha)
+        .drawCircle(0, 0, rad)
+        .lineStyle(2, 0xFFFFFF, alpha * 0.9)
+        .drawCircle(0, 0, rad * 0.76);
+    }
+
+    // 物理抛物线钞票/金钻/花瓣喷泉更新
+    for (let i = this._particles.length - 1; i >= 0; i--) {
+      const pt = this._particles[i];
+      pt.life += clampedDt;
+      if (pt.life >= pt.maxLife) {
+        pt.sp.destroy();
+        this._particles.splice(i, 1);
+        continue;
+      }
+
+      if (pt.homing && pt.targetX !== undefined && pt.targetY !== undefined && pt.life > 0.24) {
+        const dx = pt.targetX - pt.x;
+        const dy = pt.targetY - pt.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 26) {
+          pt.sp.destroy();
+          this._particles.splice(i, 1);
+          this._onCoinArriveWallet?.();
+          continue;
+        }
+        const pull = Math.min(1, clampedDt * 12);
+        pt.x += dx * pull;
+        pt.y += dy * pull;
+        pt.sp.scale.set(pt.baseScale * (0.55 + 0.45 * Math.min(1, dist / 240)));
+      } else {
+        pt.vy += GRAVITY * clampedDt;
+        pt.x += pt.vx * clampedDt;
+        pt.y += pt.vy * clampedDt;
+        pt.flipPhase += pt.flipSpeed * clampedDt;
+        const flipX = Math.cos(pt.flipPhase);
+        pt.sp.scale.set(pt.baseScale * (Math.abs(flipX) < 0.2 ? 0.2 : flipX), pt.baseScale);
+      }
+
+      pt.sp.position.set(pt.x, pt.y);
+      pt.sp.rotation += pt.rotSpeed * clampedDt;
+      const rem = 1 - pt.life / pt.maxLife;
+      pt.sp.alpha = rem < 0.25 ? rem / 0.25 : 1;
     }
   }
 
   private _initMotes(): void {
     const W = Game.logicWidth;
     const H = Game.logicHeight;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 16; i++) {
       const g = new PIXI.Graphics();
       if (i % 3 === 0) {
-        drawDiamondStar(g, 0, 0, 4.5 + (i % 3) * 1.5, 0xFFF4C4, 0.9);
+        drawDiamondStar(g, 0, 0, 5 + (i % 3) * 1.6, 0xFFF4C4, 0.92);
       } else {
-        g.beginFill(0xFFF3C8, 0.82).drawCircle(0, 0, 2.2 + (i % 3) * 1.2).endFill();
+        g.beginFill(0xFFF3C8, 0.85).drawCircle(0, 0, 2.4 + (i % 3) * 1.2).endFill();
       }
       const m: Mote = {
         g,
         x: W * (0.12 + Math.random() * 0.76),
         y: H * (0.20 + Math.random() * 0.56),
-        vy: 14 + Math.random() * 16,
-        amp: 8 + Math.random() * 10,
+        vy: 16 + Math.random() * 18,
+        amp: 8 + Math.random() * 12,
         phase: Math.random() * Math.PI * 2,
-        maxAlpha: 0.36 + Math.random() * 0.34,
+        maxAlpha: 0.42 + Math.random() * 0.34,
       };
       this._vfxLayer.addChild(g);
       this._motes.push(m);
     }
   }
 
-  private _spawnSparkleBurst(x: number, y: number): void {
-    for (let i = 0; i < 5; i++) {
-      const g = new PIXI.Graphics();
-      drawDiamondStar(g, 0, 0, 6 + (i % 2) * 3, i % 2 === 0 ? 0xFFE999 : 0xFFFFFF, 0.95);
-      const ang = (Math.PI * 2 * i) / 5 - Math.PI / 2;
-      g.position.set(x, y);
-      this._vfxLayer.addChild(g);
-      const tx = x + Math.cos(ang) * (28 + Math.random() * 20);
-      const ty = y + Math.sin(ang) * (28 + Math.random() * 20) - 14;
-      let t = 0;
-      const tick = (): void => {
-        if (g.destroyed) return;
-        t += Game.ticker.deltaMS / 1000 / 0.34;
-        if (t >= 1) {
-          Game.ticker.remove(tick);
-          g.destroy();
-          return;
-        }
-        g.position.set(x + (tx - x) * t, y + (ty - y) * t);
-        g.alpha = 1 - t;
-        g.scale.set(1.1 - 0.4 * t);
-      };
-      Game.ticker.add(tick);
-    }
+  private _spawnShockRing(x: number, y: number, color: number, maxR: number): void {
+    const g = new PIXI.Graphics();
+    g.position.set(x, y);
+    g.blendMode = PIXI.BLEND_MODES.ADD;
+    this._ringLayer.addChild(g);
+    this._rings.push({ g, t: 0, dur: 0.28, maxR, color });
   }
 
-  private _spawnCoins(x0: number, y0: number, x1: number, y1: number, count: number): void {
+  private _spawnFountain(x: number, y: number, walletDst: PIXI.Point | undefined, count: number, isCrit: boolean): void {
+    const texPool = [
+      { path: P0_ASSETS.fxCashBundle, size: isCrit ? 62 : 52 },
+      { path: P0_ASSETS.fxCashBundle, size: isCrit ? 58 : 48 },
+      { path: P0_ASSETS.fxGoldGem, size: isCrit ? 48 : 40 },
+      { path: P0_ASSETS.fxRosePetal, size: isCrit ? 42 : 34 },
+      { path: P0_ASSETS.fxStarSpark, size: isCrit ? 44 : 34 },
+    ];
+
     for (let i = 0; i < count; i++) {
-      const sp = makeStickerSprite(ICONS.coins, 32, 32, true);
-      sp.position.set(x0, y0);
-      this._coinLayer.addChild(sp);
-      const spread = (i - (count - 1) / 2) * 34;
-      this._coins.push({
+      if (this._particles.length >= MAX_PARTICLES) {
+        const oldest = this._particles.shift();
+        oldest?.sp.destroy();
+      }
+      const pick = texPool[i % texPool.length];
+      const tex = gameTexture(pick.path);
+      const sp = new PIXI.Sprite(tex);
+      sp.anchor.set(0.5);
+      const baseScale = isTextureReady(tex) ? pick.size / Math.max(tex.width, tex.height) : 0.42;
+      sp.scale.set(baseScale);
+      sp.position.set(x, y);
+      this._particleLayer.addChild(sp);
+
+      // 扇形向上喷射初速度（真实物理抛物线撒钱！）
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.45;
+      const speed = (isCrit ? 520 : 410) + Math.random() * 340;
+      const homing = Boolean(walletDst && i < Math.min(3, count));
+
+      this._particles.push({
         sp,
-        t: -i * 0.05,
-        dur: 0.46 + i * 0.04,
-        x0,
-        y0,
-        cx: (x0 + x1) * 0.5 + spread - 36,
-        cy: Math.min(y0, y1) - 60 - Math.abs(spread),
-        x1,
-        y1,
+        x: x + (Math.random() - 0.5) * 32,
+        y: y + (Math.random() - 0.5) * 18,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        rotSpeed: (Math.random() - 0.5) * 12,
+        flipPhase: Math.random() * Math.PI * 2,
+        flipSpeed: 7 + Math.random() * 8,
+        baseScale,
+        life: 0,
+        maxLife: homing ? 0.92 : 0.72 + Math.random() * 0.28,
+        targetX: walletDst?.x,
+        targetY: walletDst?.y,
+        homing,
       });
     }
   }

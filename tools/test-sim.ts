@@ -1,7 +1,29 @@
 import assert from 'node:assert/strict';
 import { STAFF } from '../src/data/staff.ts';
 import { STREET_EVENTS } from '../src/data/streetEvents.ts';
-import { formatMoney } from '../src/sim/format.ts';
+import { formatClock, formatExactMoney, formatMoney } from '../src/sim/format.ts';
+import {
+  activateAutoTap,
+  activateMultiTap,
+  activeMultiTapMultiplier,
+  activeWheelMultiplier,
+  claimFortuneRush,
+  computeFortuneRushBase,
+  isAutoTapActive,
+  spinIncomeWheel,
+} from '../src/sim/iaaBoostSim.ts';
+import {
+  canClaimCheckinToday,
+  claimCheckinToday,
+  claimDailyChest,
+  claimDailyTask,
+  claimOnlineMilestone,
+  dailyActivityPoints,
+  nextOnlineMilestoneStatus,
+  recordDailyProgress,
+  resolveStagePartners,
+  tickOnlineSeconds,
+} from '../src/sim/retentionSim.ts';
 import { createSave, normalizeSave } from '../src/sim/save.ts';
 import {
   areaStaffMultiplier, baseIncomePerSec, computeSynergies, maxAffordableLevels,
@@ -22,6 +44,7 @@ import { currentStockPrice } from '../src/sim/stockSim.ts';
 import { claimQuest, currentQuest } from '../src/sim/quests.ts';
 import {
   ALL_FEATURE_IDS,
+  getSideRailUnlockPhase,
   isFeatureUnlocked,
   syncNewlyUnlockedFeatures,
 } from '../src/sim/featureUnlocks.ts';
@@ -324,10 +347,12 @@ test('3回合商战三系克制倍率、商圈冠名加成与三选一检定/豪
 
 test('渐进式 7 阶段功能开放、新手零断档资金链、老档无损回填与转生永久保留', () => {
   const s = createSave(NOW);
-  // Stage 0：开局全部 11 个进阶/侧边功能均未解锁
+  // Stage 0：开局全部 11 个进阶/侧边功能均未解锁，左右商业/留存侧栏同样全部隐藏
   for (const fid of ALL_FEATURE_IDS) {
     assert.equal(isFeatureUnlocked(s, fid), false, `expected ${fid} locked on fresh save`);
   }
+  s.tutorialStep = 1;
+  assert.deepEqual(getSideRailUnlockPhase(s), { retentionUnlocked: false, boostersUnlocked: false });
 
   // Step 1~3：制作 6 次甜品 -> 领首单 ¥200 -> 升手艺 Lv.2 (花 ¥50) -> 解锁「产业」且剩余现金 >= ¥100！
   for (let i = 0; i < 6; i++) tap(s, NOW, false);
@@ -345,16 +370,19 @@ test('渐进式 7 阶段功能开放、新手零断档资金链、老档无损�
   assert.equal(claimQuest(s), 300);
   assert.ok(s.money >= 250);
 
-  // Step 5：招阿北 -> 完成 q2 (+¥400) -> 委任驻店店长
+  // Step 5：招阿北 -> 完成 q2 (+¥400) -> 委任驻店店长 -> 核心 5 步完成，先亮左侧留存/殿堂与右侧前 2 项（财神/转盘）
   assert.ok(upgradeStaff(s, 'abei', 1));
   assert.equal(claimQuest(s), 400);
   assert.ok(assignShopManager(s, 'stall', 'abei'));
+  s.completedGuides.push('core_loop');
+  assert.deepEqual(getSideRailUnlockPhase(s), { retentionUnlocked: true, boostersUnlocked: false });
 
-  // Stage 3：甜品摊升至 Lv.5 -> 解锁爆品研发、福利与档位胶囊
+  // Stage 3：甜品摊升至 Lv.5 -> 解锁爆品研发、极速增益（连点器/自动营业）与档位胶囊
   s.money += 1000;
   assert.ok(buyShop(s, 'stall', 4));
   const u3 = syncNewlyUnlockedFeatures(s);
   assert.ok(u3.includes('side_lab') && u3.includes('side_welfare') && u3.includes('buy_mode'));
+  assert.deepEqual(getSideRailUnlockPhase(s), { retentionUnlocked: true, boostersUnlocked: true });
   assert.equal(isFeatureUnlocked(s, 'side_dispatch'), false);
 
   // Stage 4：打赢第 1 章商战 -> 解锁千金衣橱与街头奇遇
@@ -394,6 +422,99 @@ test('渐进式 7 阶段功能开放、新手零断档资金链、老档无损�
   for (const fid of ALL_FEATURE_IDS) {
     assert.equal(isFeatureUnlocked(s, fid), true);
   }
+});
+
+test('P0 精确滚数格式化与倒计时格式', () => {
+  assert.equal(formatExactMoney(852), '852元');
+  assert.equal(formatExactMoney(271848), '27万1848元');
+  assert.equal(formatExactMoney(10005), '1万0005元');
+  assert.equal(formatExactMoney(154200000), '1亿5420万');
+  assert.equal(formatClock(285), '04:45');
+  assert.equal(formatClock(0), '00:00');
+});
+
+test('P0 IAA 钩子：2~10倍转盘升档、连点器、自动营业与十倍财神急单', () => {
+  const s = createSave(NOW);
+  s.money = 1e6;
+  buyShop(s, 'stall', 10);
+  const baseTap = tapValue(s, NOW, false);
+
+  // 收益转盘：首次抽取（高 rand 命中 10 倍）并自动生效于点击与秒赚
+  const w1 = spinIncomeWheel(s, NOW, 0.999);
+  assert.equal(w1.mult, 10);
+  assert.equal(activeWheelMultiplier(s, NOW), 10);
+  assert.ok(Math.abs(tapValue(s, NOW, false) - baseTap * 10) < 1e-6);
+
+  // 连抽第 2 次升档 Lv.2
+  const w2 = spinIncomeWheel(s, NOW, 0.01);
+  assert.equal(w2.wheelLevel, 2);
+  assert.equal(w2.leveledUp, true);
+  assert.equal(activeWheelMultiplier(s, NOW), 10); // 保留已激活的更高倍率
+
+  // 连点器：免费 ×2 -> 广告升 ×4，与转盘连乘
+  activateMultiTap(s, 'free', NOW);
+  assert.equal(activeMultiTapMultiplier(s, NOW), 2);
+  activateMultiTap(s, 'ad', NOW);
+  assert.equal(activeMultiTapMultiplier(s, NOW), 4);
+  assert.ok(Math.abs(tapValue(s, NOW, false) - baseTap * 10 * 4) < 1e-5);
+
+  // 自动营业管家
+  assert.equal(isAutoTapActive(s, NOW), false);
+  activateAutoTap(s, NOW);
+  assert.equal(isAutoTapActive(s, NOW), true);
+
+  // 财神急单十倍与阶梯增幅
+  const base1 = computeFortuneRushBase(s, NOW);
+  const got10 = claimFortuneRush(s, NOW, 10);
+  assert.equal(got10, base1 * 10);
+  const base2 = computeFortuneRushBase(s, NOW);
+  assert.ok(base2 > base1); // 领取一次后进入第 2 阶梯 +20%
+});
+
+test('P0 留存系统：7天签到、在线领奖、每日活跃宝箱与舞台陪站自动补位', () => {
+  const s = createSave(NOW);
+
+  // 7 天签到：当日可领 1 次，同日重复领返回 null，次日可领第 2 天
+  assert.equal(canClaimCheckinToday(s, NOW), true);
+  const ck1 = claimCheckinToday(s, NOW, 2);
+  assert.ok(ck1 && ck1.dayIndex === 1 && ck1.roses === 6);
+  assert.equal(canClaimCheckinToday(s, NOW), false);
+  assert.equal(claimCheckinToday(s, NOW, 1), null);
+  const nextDay = NOW + 24 * 3600 * 1000;
+  assert.equal(canClaimCheckinToday(s, nextDay), true);
+
+  // 在线领奖：累计 300s 后第 1 档（5分钟）可领
+  tickOnlineSeconds(s, 180, NOW);
+  assert.equal(nextOnlineMilestoneStatus(s, NOW).claimableCount, 0);
+  tickOnlineSeconds(s, 125, NOW);
+  assert.equal(nextOnlineMilestoneStatus(s, NOW).claimableCount, 1);
+  const ol = claimOnlineMilestone(s, 0, NOW, 2);
+  assert.ok(ol && ol.roses === 4);
+  assert.equal(claimOnlineMilestone(s, 0, NOW, 1), null);
+
+  // 每日活跃任务与宝箱
+  recordDailyProgress(s, 'tap', 30, NOW);
+  const dt = claimDailyTask(s, 'dt_tap', NOW);
+  assert.ok(dt && dt.activity === 20);
+  assert.equal(dailyActivityPoints(s, NOW), 20);
+  const ch = claimDailyChest(s, 20, NOW);
+  assert.ok(ch && ch.roses === 3);
+
+  // 舞台陪站自动补位：解锁陆屿（开甜品店）与阿北（开甜品摊并录用）后自动登台 2 人，老存档 normalizeSave 无损补齐 P0 字段
+  s.money = 1e6;
+  s.netWorth = 1e4;
+  buyShop(s, 'stall', 1);
+  buyShop(s, 'dessert', 1);
+  upgradeStaff(s, 'abei', 1);
+  const partners = resolveStagePartners(s);
+  assert.equal(partners.length, 2);
+  assert.equal(partners[0].id, 'luyu');
+  assert.equal(partners[1].id, 'abei');
+
+  const migrated = normalizeSave({ version: 1, money: 1234, netWorth: 5678 }, NOW);
+  assert.equal(migrated.wheelLevel, 1);
+  assert.equal(migrated.stageDanceOn, true);
+  assert.equal(migrated.checkin.daysClaimed, 0);
 });
 
 console.log(`\n${passed} passed`);

@@ -10,6 +10,12 @@ export const REWARDED_AD_UNITS = {
   heroExtra: 'adunit-7081fb5db1c19952',
   altEnding: 'adunit-7081fb5db1c19952',
   wardrobeOutfit: 'adunit-7081fb5db1c19952',
+  // P0 高转化 IAA 钩子（独立埋点统计，广告位 ID 先复用已过审微信激励视频位）
+  spinWheel: 'adunit-c9abda95e04d1158',
+  multiTapper: 'adunit-c9abda95e04d1158',
+  autoTapper: 'adunit-54ceb0b1e555234d',
+  checkinDouble: 'adunit-031c7db6c0a2ed5e',
+  onlineDouble: 'adunit-031c7db6c0a2ed5e',
 } as const;
 
 export type RewardedAdScene = keyof typeof REWARDED_AD_UNITS;

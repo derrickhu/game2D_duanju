@@ -117,11 +117,11 @@ export const FEATURE_UNLOCK_META: Readonly<Record<FeatureId, FeatureUnlockMeta>>
   side_welfare: {
     id: 'side_welfare',
     stage: 3,
-    title: '女王福利与直播',
-    subtitle: '直播带货全场收益 ×2 · 豪门急单秒到账',
-    benefitLine: '随时开启直播间翻倍产出，查收帝国总增益',
-    lockToast: '甜品摊升至 Lv.5 解锁直播与急单福利',
-    iconPath: ICONS.gift,
+    title: '极速增益中心',
+    subtitle: '闺蜜连点器 ×4 暴增 · 全自动营业管家',
+    benefitLine: '解锁连点器与全自动营业，解放双手高速印钞',
+    lockToast: '甜品摊升至 Lv.5 解锁连点器与自动营业',
+    iconPath: ICONS.p0MultiTap,
     ceremonyPopup: false,
     flyTargetAnchor: 'home.side_welfare',
   },
@@ -214,7 +214,7 @@ export function isFeatureConditionMet(save: GameSave, id: FeatureId): boolean {
     case 'buy_mode':
       return (
         stallLv >= 5
-        || (hired >= 1 && save.netWorth >= 800)
+        || (hired >= 1 && save.netWorth >= 2_000)
         || Object.keys(save.discoveredRecipes ?? {}).some((k) => (save.discoveredRecipes[k] ?? 0) > 0)
       );
     case 'nav_wardrobe':
@@ -242,6 +242,23 @@ export function isFeatureUnlocked(save: GameSave, id: FeatureId): boolean {
   if ((save.season ?? 1) > 1) return true;
   if (save.unlockedFeatures?.includes(id)) return true;
   return isFeatureConditionMet(save, id);
+}
+
+/**
+ * 首页左右商业/留存侧栏的渐进开放判定：
+ * - 开局核心 5 步教学期间完全隐藏（保持极简清爽且不冲乱启动资金节奏）；
+ * - 核心 5 步完成后开放左侧留存/殿堂（签到/在线/活跃/女王殿堂）与右侧前 2 项（财神急单/收益转盘）；
+ * - 阶段 3（side_welfare，甜品摊 Lv.5）补齐右侧「连点器 / 自动营业」。
+ */
+export function getSideRailUnlockPhase(save: GameSave): {
+  retentionUnlocked: boolean;
+  boostersUnlocked: boolean;
+} {
+  const retentionUnlocked = (save.season ?? 1) > 1
+    || (save.tutorialStep ?? 0) >= 99
+    || Boolean(save.completedGuides?.includes('core_loop'));
+  const boostersUnlocked = retentionUnlocked && isFeatureUnlocked(save, 'side_welfare');
+  return { retentionUnlocked, boostersUnlocked };
 }
 
 /** 将新达标的功能写入 `save.unlockedFeatures`，并返回本次新解锁的 `FeatureId[]`（按阶段排序） */

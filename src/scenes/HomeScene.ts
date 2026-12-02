@@ -28,17 +28,19 @@ import { GameState } from '@/managers/GameState';
 import { TUTORIAL_DONE } from '@/managers/SaveManager';
 import { TutorialManager } from '@/managers/TutorialManager';
 import { playChapterFlow, playStory, playStorySequence } from '@/services/StoryService';
-import { computeOffline, rushOrderCooldownLeft, rushOrdersLeftToday } from '@/sim/actions';
+import { computeOffline } from '@/sim/actions';
 import { resolveSkillBuyCount, skillUpgradeCostN } from '@/sim/economy';
 import { getMissionOrFallback, hasCompletedDispatch, recommendDispatchTeam } from '@/sim/dispatchSim';
-import { FEATURE_UNLOCK_META, isFeatureUnlocked, type FeatureId } from '@/sim/featureUnlocks';
-import { formatDuration, formatMoney } from '@/sim/format';
+import { FEATURE_UNLOCK_META, getSideRailUnlockPhase, isFeatureUnlocked, type FeatureId } from '@/sim/featureUnlocks';
+import { formatClock, formatExactMoney, formatMoney } from '@/sim/format';
 import { resolveRecipe } from '@/sim/recipeSim';
+import { canClaimCheckinToday, dailyClaimableCount, nextOnlineMilestoneStatus } from '@/sim/retentionSim';
 import type { BuyMode } from '@/sim/save';
 import { hasProfitablePosition } from '@/sim/stockSim';
 import { currentChapter, nextGoal, pendingBattleChapter, unlikedMomentCount, unreadChatCount } from '@/sim/unlocks';
 import { Button } from '@/ui/Button';
 import { isDialogOpen, showDialog } from '@/ui/Dialog';
+import { JEWEL } from '@/ui/PopupModal';
 import { ProgressBar } from '@/ui/ProgressBar';
 import {
   COLORS,
@@ -49,17 +51,25 @@ import {
   makeStickerSprite,
   makeText,
 } from '@/ui/theme';
-import { gameTexture, isTextureReady, whenTextureReady } from '@/utils/assets';
+import { gameTexture, isTextureReady } from '@/utils/assets';
+import { BoosterModal } from './home/BoosterModal';
 import { BusinessBattleModal } from './home/BusinessBattleModal';
+import { CheckinModal } from './home/CheckinModal';
+import { DailyTaskModal } from './home/DailyTaskModal';
 import { DecisionModal } from './home/DecisionModal';
 import { DispatchSheet } from './home/DispatchSheet';
+import { FortuneRushModal } from './home/FortuneRushModal';
 import { HeroPage } from './home/HeroPage';
 import { heroHasNews } from './home/heroInfo';
 import { LivingStage } from './home/LivingStage';
+import { OfflineModal } from './home/OfflineModal';
+import { OnlineRewardModal } from './home/OnlineRewardModal';
 import { OutfitSheet } from './home/OutfitSheet';
 import { PhoneSheet } from './home/PhoneSheet';
+import { QueenPalaceModal } from './home/QueenPalaceModal';
 import { RecipeLabSheet } from './home/RecipeLabSheet';
 import { ShopMap } from './home/ShopMap';
+import { SpinWheelModal } from './home/SpinWheelModal';
 import { StaffPickerModal } from './home/StaffPickerModal';
 import { StaffSheet, staffHasAffordable } from './home/StaffSheet';
 import { StockMarketSheet } from './home/StockMarketSheet';
@@ -84,8 +94,8 @@ interface OrderBubble {
 interface NavTabEntry {
   wrap: PIXI.Container;
   activeBg: PIXI.Sprite;
-  iconOn: PIXI.Sprite;
-  iconOff: PIXI.Sprite;
+  iconWrap: PIXI.Container;
+  icon: PIXI.Sprite;
   label: PIXI.Text;
   dot: PIXI.Graphics;
   lockBadge: PIXI.Container;
@@ -120,21 +130,52 @@ export class HomeScene implements Scene {
 
   private readonly _roseSlot = new PIXI.Container();
   private readonly _cashSlot = new PIXI.Container();
-  private readonly _rosesTxt = makeNumText('0', 21, COLORS.ink);
-  private readonly _moneyTxt = makeNumText('0', 21, COLORS.ink);
+  private readonly _rosesTxt = makeNumText('0', 21, 0xFFFDF4);
+  private readonly _moneyTxt = makeNumText('0', 20, 0xFFFDF4);
 
-  // 顶栏下方垂挂章节铭牌 + 轻量折叠快捷胶囊（零遮挡主舞台）
+  // 左右侧栏浅灰半透明柔光底托（让悬浮 3D 图标与文字在明亮背景上极度醒目）
+  private readonly _leftRailDock = new PIXI.Graphics();
+  private readonly _rightRailDock = new PIXI.Graphics();
+
+  // 顶栏下方：双产速彩绘镶钻铭牌（点赚 / 秒赚）+ 垂挂鎏金章节牌
+  private readonly _rateStrip = new PIXI.Container();
+  private readonly _tapRateTxt = makeText('点赚 +¥5/次', 17, 0x5B2D0C, true);
+  private readonly _secRateTxt = makeDisplayText('秒赚 +¥0/秒', 17, 0xFFF7D6, 0x0D1F4D, 2.8);
   private readonly _chapterTab = new PIXI.Container();
   private readonly _chapterSkin: PIXI.Sprite;
   private readonly _chapterTxt = makeText('', 19, 0x5B3B1D, true);
   private _battleBtn: Button | null = null;
 
-  private readonly _quickLeftPill = new PIXI.Container();
+  // 左侧留存与成长列（7天签到 / 在线领奖 / 每日活跃 / 女王殿堂 / 微聊）
+  private readonly _leftRail = new PIXI.Container();
+  private _checkinBtn: PIXI.Container | null = null;
+  private _onlineBtn: PIXI.Container | null = null;
+  private _dailyBtn: PIXI.Container | null = null;
+  private _palaceBtn: PIXI.Container | null = null;
+  private readonly _checkinDot = new PIXI.Graphics();
+  private readonly _onlineDot = new PIXI.Graphics();
+  private readonly _onlineSubTxt = makeDisplayText('05:00', 14, 0xFFE57F, 0x0E1B3A, 2.8);
+  private readonly _dailyBadge = new PIXI.Container();
+
+  // 右侧黄金 IAA 变现 4 连柱（财神×10 / 收益转盘 / 连点器 / 自动营业）
+  private readonly _rightIaaRail = new PIXI.Container();
+  private _rush10Btn: PIXI.Container | null = null;
+  private _wheelBtn: PIXI.Container | null = null;
+  private _multiTapBtn: PIXI.Container | null = null;
+  private _autoTapBtn: PIXI.Container | null = null;
+  private readonly _rush10SubTxt = makeDisplayText('十倍领', 14, 0xFFF275, 0x5A0A0A, 2.8);
+  private readonly _wheelSubTxt = makeDisplayText('2~10倍', 14, 0xFFE57F, 0x2A0954, 2.8);
+  private readonly _multiTapSubTxt = makeDisplayText('×4暴增', 14, 0xE6C2FF, 0x2A0954, 2.8);
+  private readonly _autoTapSubTxt = makeDisplayText('免费开', 14, 0x7CFFCB, 0x083625, 2.8);
+
+  // 开发态极简 GM 胶囊（仅开发模式可见）
   private readonly _devGmPill = new PIXI.Container();
-  private readonly _stageCenterAnchor = new PIXI.Graphics();
   private readonly _quickDrawer = new PIXI.Container();
+  private readonly _stageCenterAnchor = new PIXI.Graphics();
   private readonly _quickPhonePill = new PIXI.Container();
   private readonly _phoneBadge = new PIXI.Container();
+
+  // 底部操控台正上方：水平宝石经营扩展带（研发 / 外勤 / 操盘）
   private readonly _sideHubLayer = new PIXI.Container();
   private _labBtn: PIXI.Container | null = null;
   private _stockBtn: PIXI.Container | null = null;
@@ -143,9 +184,6 @@ export class HomeScene implements Scene {
   private readonly _stockDot = new PIXI.Graphics();
   private readonly _dispatchDot = new PIXI.Graphics();
   private _eventBaseY = 300;
-  private readonly _rushDrawerLabel = makeText('接急单', 18, COLORS.ink, true);
-  private readonly _boostDrawerLabel = makeText('直播×2', 18, COLORS.ink, true);
-  private readonly _quickDot = new PIXI.Graphics();
   private _drawerOpen = false;
 
   // 3. 底部双层一体化操控台
@@ -165,16 +203,25 @@ export class HomeScene implements Scene {
   private readonly _questProgTxt = makeDisplayText('', 15, 0xFFFFFF, 0x7A3A24, 3.2);
   private _questDoneState: boolean | null = null;
 
-  // 上层右：饱满果冻珊瑚金『手艺升级』大按钮 (266×92) + 内嵌倍率角标
+  // 上层右：彩绘高光立体皇家金主升级大按钮 (268×92) + 斜向扫光 + 长按连续升级
   private readonly _ctaWrap = new PIXI.Container();
-  private readonly _ctaCoralSprite: PIXI.Sprite;
-  private readonly _ctaPeachSprite: PIXI.Sprite;
-  private readonly _ctaMainTxt = makeDisplayText('手艺升级', 27, 0xFFFFFF, 0x8F2E26, 4.4);
-  private readonly _ctaSubTxt = makeDisplayText('Lv.1 · ¥50', 17, 0xFFF9EE, 0x8F2E26, 3.2);
+  private readonly _ctaGoldSkin: PIXI.Container;
+  private readonly _ctaAmberSkin: PIXI.Container;
+  private readonly _ctaShimmerMask = new PIXI.Graphics();
+  private readonly _ctaShimmerBeam = new PIXI.Graphics();
+  private readonly _ctaMainTxt = makeDisplayText('手艺升级', 26, 0xFFFFFF, 0x6B2E00, 4.4);
+  private readonly _ctaSubTxt = makeDisplayText('Lv.1 · ¥50', 17, 0xFFF8CF, 0x6B2E00, 3.2);
+  private readonly _ctaHoldHint = makeDisplayText('长按连续升级', 12, 0xFFF0C4, 0x5A2A0A, 2.2);
   private readonly _buyModePill = new PIXI.Container();
-  private readonly _buyModePillBg = new PIXI.Graphics();
-  private readonly _buyModeTxt = makeText('×1', 16, 0x613F1E, true);
-  private _ctaAffordable = true;
+  private readonly _buyModePillBg = new PIXI.Container();
+  private readonly _buyModeTxt = makeText('×1', 15, 0x5B3414, true);
+  private _ctaAffordable: boolean | null = null;
+  private _ctaHolding = false;
+  private _ctaHoldElapsed = 0;
+  private _ctaHoldTick = 0;
+  private _ctaDidRepeat = false;
+  private _ctaLastGlobal = new PIXI.Point(580, 1140);
+  private _ctaShimmerPhase = 0;
 
   // 下层：5 栏大图标精品导航
   private readonly _navLayer = new PIXI.Container();
@@ -197,6 +244,36 @@ export class HomeScene implements Scene {
   private readonly _outfitSheet = new OutfitSheet();
   private readonly _staffSheet = new StaffSheet(() => this._dispatchSheet.open());
 
+  // P0 商业 IAA 与留存弹窗
+  private readonly _fortuneRushModal = new FortuneRushModal((_amt, isTen) => {
+    this._livingStage.triggerUpgradeCelebration(undefined, this._walletGlobalPos());
+    if (isTen) this._pulseWalletSlot();
+    this._refreshHud();
+  });
+  private readonly _spinWheelModal = new SpinWheelModal(() => {
+    this._livingStage.triggerUpgradeCelebration(undefined, this._walletGlobalPos());
+    this._refreshHud();
+  });
+  private readonly _boosterModal = new BoosterModal(() => {
+    this._livingStage.triggerUpgradeCelebration(undefined, this._walletGlobalPos());
+    this._refreshHud();
+  });
+  private readonly _checkinModal = new CheckinModal(() => {
+    this._livingStage.triggerUpgradeCelebration(undefined, this._walletGlobalPos());
+    this._refreshHud();
+  });
+  private readonly _onlineModal = new OnlineRewardModal(() => {
+    this._livingStage.triggerUpgradeCelebration(undefined, this._walletGlobalPos());
+    this._refreshHud();
+  });
+  private readonly _dailyModal = new DailyTaskModal(() => {
+    this._livingStage.triggerJoyReaction(undefined, this._walletGlobalPos(), 10, true);
+    this._refreshHud();
+  });
+  private readonly _palaceModal = new QueenPalaceModal(() => {
+    this._refreshHud();
+  });
+
   private _orders: OrderBubble[] = [];
   private _orderTimer = 1.1;
   private _eventTimer = 26;
@@ -207,16 +284,25 @@ export class HomeScene implements Scene {
   private _tickerBound = false;
   private _hudTimer = 0;
   private _busy = false;
+  /** 顶栏 60fps 丝滑滚动余额（平滑追赶真实余额，精确到元） */
+  private _displayMoney = 0;
 
   constructor() {
     this._livingStage = new LivingStage((e) => this._onTap(e));
+    this._livingStage.setCoinArriveCallback(() => this._pulseWalletSlot());
 
     this._topDockSkin = makeStickerSprite(UI_SLICES.v8TopHeaderDock, 746, 138, false);
     this._chapterSkin = makeStickerSprite(UI_SLICES.v8TopChapterTab, 380, 60, true);
     this._consoleTraySprite = makeStickerSprite(UI_SLICES.v8BottomConsoleTray, 750, 258, false);
     this._questSkin = makeStickerSprite(UI_SLICES.v8QuestWellCard, 442, 108, false);
-    this._ctaCoralSprite = makeStickerSprite(UI_SLICES.v8BtnCtaCoral, 286, 112, true);
-    this._ctaPeachSprite = makeStickerSprite(UI_SLICES.v8BtnCtaPeach, 286, 112, true);
+    this._ctaGoldSkin = createNineSlice2x(
+      { path: UI_SLICES.v16BtnCtaGold, pad2x: 0, left2x: 56, top2x: 36, right2x: 56, bottom2x: 36 },
+      268, 92, true,
+    );
+    this._ctaAmberSkin = createNineSlice2x(
+      { path: UI_SLICES.v16BtnCtaAmber, pad2x: 0, left2x: 56, top2x: 36, right2x: 56, bottom2x: 36 },
+      268, 92, true,
+    );
 
     this._buildTopHeader();
     this._buildQuickPills();
@@ -235,13 +321,17 @@ export class HomeScene implements Scene {
       this._stageCenterAnchor,
       this._feverAura,
       this._ordersLayer,
-      this._eventPinLayer,
       this._floatLayer,
       this._topDock,
       this._chapterTab,
-      this._quickLeftPill,
+      this._rateStrip,
+      this._leftRailDock,
+      this._rightRailDock,
+      this._leftRail,
+      this._rightIaaRail,
       this._devGmPill,
       this._quickPhonePill,
+      this._eventPinLayer,
       this._sideHubLayer,
       this._quickDrawer,
       this._bottomConsole,
@@ -252,7 +342,19 @@ export class HomeScene implements Scene {
     TutorialManager.registerTarget('home.skill_cta', this._ctaWrap);
   }
 
+  private _isAnyP0ModalOpen(): boolean {
+    return this._fortuneRushModal.isOpen
+      || this._spinWheelModal.isOpen
+      || this._boosterModal.isOpen
+      || this._checkinModal.isOpen
+      || this._onlineModal.isOpen
+      || this._dailyModal.isOpen
+      || this._palaceModal.isOpen
+      || OfflineModal.isOpen;
+  }
+
   onEnter(): void {
+    this._displayMoney = GameState.save.money;
     this._applyOutfit();
     this._refreshHud();
     if (!this._tickerBound) {
@@ -270,12 +372,14 @@ export class HomeScene implements Scene {
           && !this._recipeLabSheet.isOpen
           && !this._dispatchSheet.isOpen
           && !this._stockSheet.isOpen
+          && !this._isAnyP0ModalOpen()
           && !BusinessBattleModal.visible
           && !DecisionModal.visible
           && !isDialogOpen(),
         isBlockingPopupOpen: () =>
           isDialogOpen()
           || DecisionModal.visible
+          || this._isAnyP0ModalOpen()
           || this._staffSheet.isPopupOpen,
         isShopMapOpen: () => this._shopSheet.isOpen,
         isShopInteriorOpen: () => this._shopSheet.isInteriorOpen,
@@ -319,7 +423,23 @@ export class HomeScene implements Scene {
         this._syncFeatureVisibility();
         this._refreshHud();
       });
+      EventBus.on(EV.stageConfigChanged, () => {
+        this._refreshHud();
+      });
+      EventBus.on(EV.iaaChanged, () => this._refreshHud());
+      EventBus.on(EV.retentionChanged, () => this._refreshHud());
+      EventBus.on(EV.autoTapPulse, (r: { amount: number; crit: boolean }) => {
+        if (!this.container.visible || this._isAnyP0ModalOpen()) return;
+        const W = Game.logicWidth;
+        const pt = new PIXI.Point(W * (0.38 + Math.random() * 0.24), this._consoleTopY - 310 + (Math.random() - 0.5) * 80);
+        this._livingStage.triggerJoyReaction(pt, this._walletGlobalPos(), r.crit ? 8 : 5, r.crit);
+        this._spawnFloatText(pt, r.crit ? `✦自动暴击 +¥${formatMoney(r.amount)}` : `+¥${formatMoney(r.amount)}`, r.crit ? 0xFFE87C : 0x7CFFCB, r.crit ? 30 : 24);
+      });
       EventBus.on(EV.featureUnlocked, () => {
+        this._syncFeatureVisibility();
+        this._refreshHud();
+      });
+      EventBus.on(EV.tutorialStepChanged, () => {
         this._syncFeatureVisibility();
         this._refreshHud();
       });
@@ -342,10 +462,20 @@ export class HomeScene implements Scene {
         this._shopSheet.rebuild();
         this._staffSheet.rebuild();
       });
-      EventBus.on(EV.staffChanged, () => this._shopSheet.rebuild());
-      EventBus.on(EV.heroChanged, (id: HeroId, met: boolean) => { if (met) this._onMeetHero(id); });
+      EventBus.on(EV.staffChanged, () => {
+        this._shopSheet.rebuild();
+      });
+      EventBus.on(EV.heroChanged, (id: HeroId, met: boolean) => {
+        if (met) this._onMeetHero(id);
+      });
     }
     void this._enterFlow();
+  }
+
+  private _pulseWalletSlot(): void {
+    TweenManager.cancelTarget(this._cashSlot.scale);
+    this._cashSlot.scale.set(1.07);
+    TweenManager.to({ target: this._cashSlot.scale, props: { x: 1, y: 1 }, duration: 0.16, ease: Ease.easeOutBack });
   }
 
   private _buildTopHeader(): void {
@@ -364,7 +494,7 @@ export class HomeScene implements Scene {
     this._avatarHit.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
       e.stopPropagation();
       AudioManager.play('ui_click');
-      this._showEmpireBuffs();
+      this._palaceModal.openTab('buffs');
     });
 
     this._wealthBarFill.mask = this._wealthBarMask;
@@ -404,6 +534,24 @@ export class HomeScene implements Scene {
         this._storySheet.open();
       }
     });
+
+    // 双产速彩绘镶钻奢华胶囊（左：暖象牙金『点赚』 / 右：皇家蓝宝石金『秒赚』）
+    const makeRatePill = (x: number, w: number, slicePath: string, txt: PIXI.Text): PIXI.Container => {
+      const c = new PIXI.Container();
+      c.position.set(x, 0);
+      const skin = createNineSlice2x(
+        { path: slicePath, pad2x: 0, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+        w, 38, true,
+      );
+      txt.anchor.set(0.5);
+      txt.position.set(0, -0.5);
+      c.addChild(skin, txt);
+      return c;
+    };
+    this._rateStrip.addChild(
+      makeRatePill(-118, 226, UI_SLICES.v16PillIvoryGold, this._tapRateTxt),
+      makeRatePill(118, 226, UI_SLICES.v16PillSapphireGold, this._secRateTxt),
+    );
   }
 
   private _setupCurrencySlot(
@@ -412,26 +560,36 @@ export class HomeScene implements Scene {
     valTxt: PIXI.Text,
     onTap: () => void,
   ): void {
-    const w = 196;
-    const h = 40;
+    const w = 198;
+    const h = 42;
+    // 深暖可可金边对比凹槽：让深红玫瑰与翠绿钞票图标及亮米金数字拥有极高视觉对比度
     const bg = new PIXI.Graphics()
-      .lineStyle(1.4, 0xE2C493, 0.95)
-      .beginFill(0xF6EAD3, 0.92)
-      .drawRoundedRect(0, 0, w, h, h / 2)
-      .endFill();
-    const ic = makeStickerSprite(iconPath, 38, 38, true);
-    ic.position.set(22, h / 2);
+      .lineStyle(1.8, 0xEBC06A, 0.98)
+      .beginFill(0x472C1A, 0.90)
+      .drawRoundedRect(6, 0, w - 6, h, h / 2)
+      .endFill()
+      .lineStyle(1, 0xFFF3CE, 0.28)
+      .drawRoundedRect(8, 2, w - 10, h - 4, (h - 4) / 2);
+
+    const ic = makeStickerSprite(iconPath, 44, 44, true);
+    ic.position.set(18, h / 2 - 1);
 
     valTxt.anchor.set(0.5);
-    valTxt.position.set(104, h / 2 - 0.5);
+    valTxt.position.set(108, h / 2 - 0.5);
+    valTxt.style.dropShadow = true;
+    valTxt.style.dropShadowColor = 0x1E0E04;
+    valTxt.style.dropShadowAlpha = 0.72;
+    valTxt.style.dropShadowDistance = 1.5;
+    valTxt.style.dropShadowAngle = Math.PI / 2;
 
     const plusBg = new PIXI.Graphics()
-      .beginFill(0xE8B866, 0.95)
-      .drawCircle(w - 20, h / 2, 13)
+      .lineStyle(1.4, 0xFFF5CC, 0.95)
+      .beginFill(0xF5BE38, 1)
+      .drawCircle(w - 19, h / 2, 13.5)
       .endFill();
-    const plus = makeText('+', 19, 0x5C3B1A, true);
+    const plus = makeText('+', 20, 0x4A2506, true);
     plus.anchor.set(0.5);
-    plus.position.set(w - 20, h / 2 - 1);
+    plus.position.set(w - 19, h / 2 - 1);
 
     slot.addChild(bg, ic, valTxt, plusBg, plus);
     slot.eventMode = 'static';
@@ -444,42 +602,53 @@ export class HomeScene implements Scene {
     });
   }
 
-  /** 统一构建大号 2.5D 糖果珐琅贴纸图标 + 底部高对比描边标题（彻底告别文本框感） */
+  /** 统一构建悬浮高光 3D 珐琅按钮（零代码绘制丑圆框，仅轻柔底影+清晰描边字+紧凑温润金边状态签） */
   private _makeStageIconButton(
     iconPath: string,
     title: string,
     onTap: () => void,
-    opts?: { badge?: PIXI.Container; dot?: PIXI.Graphics },
+    opts?: {
+      badge?: PIXI.Container;
+      dot?: PIXI.Graphics;
+      subPill?: PIXI.Text;
+      ringColor?: number;
+      size?: number;
+    },
   ): PIXI.Container {
     const wrap = new PIXI.Container();
+    const icoSize = opts?.size ?? 74;
 
-    // 柔光珍珠圆托（轻盈通透，衬托大图标立体感且不抢背景）
-    const halo = makeStickerSprite(UI_SLICES.badgeSidePearl, 72, 72, true);
-    halo.alpha = 0.84;
-    halo.position.set(0, -6);
+    // 极轻柔悬浮投影，彻底告别围绕图标的绘制圆圈
+    const softShadow = new PIXI.Graphics()
+      .beginFill(0x2B180E, 0.16)
+      .drawEllipse(0, 21, 24, 6)
+      .endFill();
 
-    // 大号彩绘贴纸主图标
-    const ico = makeStickerSprite(iconPath, 82, 82, true);
-    ico.position.set(0, -8);
+    const ico = makeStickerSprite(iconPath, icoSize, icoSize, true);
+    ico.position.set(0, -6);
 
-    // 图标正下方高对比描边文字（无矩形底框）
-    const lbl = makeDisplayText(title, 20, 0xFFFDF9, 0x4A2B16, 4.8);
-    lbl.style.dropShadow = true;
-    lbl.style.dropShadowColor = 0x261409;
-    lbl.style.dropShadowAlpha = 0.46;
-    lbl.style.dropShadowBlur = 2;
-    lbl.style.dropShadowDistance = 1.5;
-    lbl.style.dropShadowAngle = Math.PI / 2;
+    const lbl = makeDisplayText(title, 18, 0xFFFFFF, 0x3D1F0D, 4.2);
     lbl.anchor.set(0.5);
-    lbl.position.set(0, 41);
+    lbl.position.set(0, 33);
 
-    wrap.addChild(halo, ico, lbl);
+    wrap.addChild(softShadow, ico, lbl);
+
+    if (opts?.subPill) {
+      const pillBg = new PIXI.Graphics()
+        .lineStyle(1.2, 0xF2CE7E, 0.92)
+        .beginFill(0x3A2012, 0.86)
+        .drawRoundedRect(-36, 42, 72, 19, 9.5)
+        .endFill();
+      opts.subPill.anchor.set(0.5);
+      opts.subPill.position.set(0, 51.5);
+      wrap.addChild(pillBg, opts.subPill);
+    }
 
     if (opts?.dot) {
       opts.dot.clear()
-        .lineStyle(2.4, 0xFFFFFF, 1)
-        .beginFill(0xF0554D, 1)
-        .drawCircle(27, -36, 7.5)
+        .lineStyle(2.2, 0xFFFFFF, 1)
+        .beginFill(0xFF2E4D, 1)
+        .drawCircle(24, -32, 7.2)
         .endFill();
       opts.dot.visible = false;
       wrap.addChild(opts.dot);
@@ -488,7 +657,7 @@ export class HomeScene implements Scene {
       wrap.addChild(opts.badge);
     }
 
-    wrap.hitArea = new PIXI.Rectangle(-46, -52, 92, 110);
+    wrap.hitArea = new PIXI.Rectangle(-44, -44, 88, 106);
     wrap.eventMode = 'static';
     wrap.cursor = 'pointer';
     wrap.on('pointerdown', () => {
@@ -508,27 +677,71 @@ export class HomeScene implements Scene {
     return wrap;
   }
 
-  /** 左右侧边栏大图标列：左侧「福利」「奇遇」，右侧「微聊」「研发」「操盘」「外勤」 */
+  /**
+   * 主屏左右黄金双轨：
+   * - 左侧留存与成长列：7天签到 / 在线领奖(带倒计时) / 每日活跃 / 女王殿堂(10阶画大饼) / 微聊
+   * - 右侧黄金 IAA 5连柱：财神×10 / 收益转盘 / 连点器 / 自动营业 / 舞台布置
+   */
   private _buildQuickPills(): void {
-    // 左侧 1：福利大图标（随 Stage 3 解锁开启）
-    const welfareBtn = this._makeStageIconButton(
-      ICONS.gift,
-      '福利',
-      () => {
-        this._drawerOpen = !this._drawerOpen;
-        this._quickDrawer.visible = this._drawerOpen;
-      },
-      { dot: this._quickDot },
+    // ---- 左侧留存与梦想列 ----
+    this._checkinBtn = this._makeStageIconButton(
+      ICONS.p0Checkin, '7天签到', () => this._checkinModal.open(),
+      { dot: this._checkinDot, ringColor: JEWEL.rubyTop },
     );
-    this._quickLeftPill.addChild(welfareBtn);
-    TutorialManager.registerTarget('home.side_welfare', welfareBtn);
+    this._onlineBtn = this._makeStageIconButton(
+      ICONS.p0Online, '在线领奖', () => this._onlineModal.open(),
+      { dot: this._onlineDot, subPill: this._onlineSubTxt, ringColor: JEWEL.sapphireTop },
+    );
+    this._dailyBtn = this._makeStageIconButton(
+      ICONS.p0Daily, '每日活跃', () => this._dailyModal.open(),
+      { badge: this._dailyBadge, ringColor: JEWEL.emeraldTop },
+    );
+    this._palaceBtn = this._makeStageIconButton(
+      ICONS.p0Palace, '女王殿堂', () => this._palaceModal.openTab('tiers'),
+      { ringColor: JEWEL.amethystTop },
+    );
+    this._leftRail.addChild(this._checkinBtn, this._onlineBtn, this._dailyBtn, this._palaceBtn);
 
-    // 开发态极简 GM 调试胶囊（仅在开发模式且福利入口未解锁前贴左上角展示，线上真机不可见）
+    // 微聊保持独立容器并注册原有引导锚点
+    const phoneBtn = this._makeStageIconButton(
+      ICONS.phone, '微聊', () => this._phoneSheet.open(),
+      { badge: this._phoneBadge, ringColor: 0xFF8FB1 },
+    );
+    this._quickPhonePill.addChild(phoneBtn);
+    TutorialManager.registerTarget('home.side_phone', phoneBtn);
+
+    // ---- 右侧黄金 IAA 4 连变现柱 ----
+    this._rush10Btn = this._makeStageIconButton(
+      ICONS.p0Rush10, '财神急单', () => this._fortuneRushModal.open(),
+      { subPill: this._rush10SubTxt, ringColor: JEWEL.goldTop },
+    );
+
+    this._wheelBtn = this._makeStageIconButton(
+      ICONS.p0Wheel, '收益转盘', () => this._spinWheelModal.open(),
+      { subPill: this._wheelSubTxt, ringColor: 0xFF72B6 },
+    );
+    this._multiTapBtn = this._makeStageIconButton(
+      ICONS.p0MultiTap, '连点器', () => this._boosterModal.openMode('multitap'),
+      { subPill: this._multiTapSubTxt, ringColor: JEWEL.amethystTop },
+    );
+    TutorialManager.registerTarget('home.side_welfare', this._multiTapBtn);
+    this._autoTapBtn = this._makeStageIconButton(
+      ICONS.p0AutoTap, '自动营业', () => this._boosterModal.openMode('autotap'),
+      { subPill: this._autoTapSubTxt, ringColor: JEWEL.emeraldTop },
+    );
+    this._rightIaaRail.addChild(
+      this._rush10Btn,
+      this._wheelBtn,
+      this._multiTapBtn,
+      this._autoTapBtn,
+    );
+
+    // 开发态极简 GM 调试胶囊（线上真机不可见）
     const isDev = Platform.isDevtools || !Platform.isMinigame;
     if (isDev) {
-      const gmBg = drawCreamCard(new PIXI.Graphics(), -38, -16, 76, 32, 16, {
+      const gmBg = drawCreamCard(new PIXI.Graphics(), -36, -14, 72, 28, 14, {
         fill: 0xFFFDF8,
-        alpha: 0.88,
+        alpha: 0.92,
         borderColor: 0xDFB870,
         borderWidth: 1.5,
       });
@@ -543,93 +756,117 @@ export class HomeScene implements Scene {
         this._drawerOpen = !this._drawerOpen;
         this._quickDrawer.visible = this._drawerOpen;
       });
-    }
 
-    // 展开抽屉（直播×2 / 接急单 / 帝国光环 / 开发态 GM）
-    this._quickDrawer.visible = false;
-    const rows = isDev ? 5 : 3;
-    const dw = 248;
-    const dh = 18 + rows * 50;
-    const dBg = new PIXI.Graphics();
-    drawCreamCard(dBg, 0, 0, dw, dh, 22, { fill: 0xFFFDF9, alpha: 0.98, borderColor: 0xDFB870 });
-    this._quickDrawer.addChild(dBg);
-
-    const addDrawerRow = (idx: number, icon: string, labelNode: PIXI.Text, onTap: () => void): void => {
-      const row = new PIXI.Container();
-      row.position.set(10, 10 + idx * 50);
-      const rBg = new PIXI.Graphics()
-        .beginFill(0xFBF1DF, 0.92)
-        .drawRoundedRect(0, 0, dw - 20, 42, 14)
-        .endFill();
-      const ic = makeStickerSprite(icon, 34, 34, true);
-      ic.position.set(24, 21);
-      labelNode.anchor.set(0, 0.5);
-      labelNode.position.set(48, 21);
-      row.addChild(rBg, ic, labelNode);
-      row.eventMode = 'static';
-      row.cursor = 'pointer';
-      row.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
-        e.stopPropagation();
-        AudioManager.play('ui_click');
-        this._drawerOpen = false;
-        this._quickDrawer.visible = false;
-        onTap();
-      });
-      this._quickDrawer.addChild(row);
-    };
-
-    addDrawerRow(0, ICONS.live, this._boostDrawerLabel, () => this._liveBoost());
-    addDrawerRow(1, ICONS.gift, this._rushDrawerLabel, () => this._rushOrder());
-    addDrawerRow(2, ICONS.crown, makeText('帝国增益总览', 18, COLORS.ink, true), () => this._showEmpireBuffs());
-    if (isDev) {
-      addDrawerRow(3, ICONS.coins, makeText('GM +10倍身价', 17, COLORS.goldDeep, true), () => {
+      this._quickDrawer.visible = false;
+      const dw = 232;
+      const dh = 18 + 3 * 50;
+      const dBg = new PIXI.Graphics();
+      drawCreamCard(dBg, 0, 0, dw, dh, 20, { fill: 0xFFFDF9, alpha: 0.98, borderColor: 0xDFB870 });
+      this._quickDrawer.addChild(dBg);
+      const addDevRow = (idx: number, icon: string, title: string, color: number, onTap: () => void): void => {
+        const row = new PIXI.Container();
+        row.position.set(10, 10 + idx * 50);
+        const rBg = new PIXI.Graphics().beginFill(0xFBF1DF, 0.94).drawRoundedRect(0, 0, dw - 20, 42, 14).endFill();
+        const ic = makeStickerSprite(icon, 32, 32, true);
+        ic.position.set(22, 21);
+        const txt = makeText(title, 17, color, true);
+        txt.anchor.set(0, 0.5);
+        txt.position.set(44, 21);
+        row.addChild(rBg, ic, txt);
+        row.eventMode = 'static';
+        row.cursor = 'pointer';
+        row.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
+          e.stopPropagation();
+          this._drawerOpen = false;
+          this._quickDrawer.visible = false;
+          onTap();
+        });
+        this._quickDrawer.addChild(row);
+      };
+      addDevRow(0, ICONS.coins, 'GM +10倍身价', COLORS.goldDeep, () => {
         const amount = GameState.gmAddMoney();
         this._refreshHud();
         ToastManager.show(`GM：+¥${formatMoney(amount)} · 玫瑰+10`, 'success');
       });
-      addDrawerRow(4, ICONS.trophy, makeText('GM 全剧情解锁', 17, COLORS.roseDeep, true), () => {
+      addDevRow(1, ICONS.trophy, 'GM 全剧情解锁', COLORS.roseDeep, () => {
         GameState.gmUnlockAllVideos();
         this._storySheet.rebuild();
         this._heroPage.rebuild();
         this._shopSheet.rebuild();
         this._outfitSheet.rebuild();
         this._refreshHud();
-        ToastManager.show('GM：全剧情与羁绊已解锁', 'success');
+        ToastManager.show('GM：全剧情与伴侣已解锁', 'success');
+      });
+      addDevRow(2, ICONS.crown, 'GM 模拟离线10倍', JEWEL.sapphireDeep, () => {
+        void OfflineModal.show(3600, Math.max(85306, Math.floor(GameState.incomePerSec * 1800)), () => {
+          this._livingStage.triggerUpgradeCelebration(undefined, this._walletGlobalPos());
+        });
       });
     }
-
-    // 右侧 1：微聊大图标（带实时未读消息角标，开启首店结识合伙人后飞入）
-    const phoneBtn = this._makeStageIconButton(
-      ICONS.phone,
-      '微聊',
-      () => this._phoneSheet.open(),
-      { badge: this._phoneBadge },
-    );
-    this._quickPhonePill.addChild(phoneBtn);
-    TutorialManager.registerTarget('home.side_phone', phoneBtn);
   }
 
-  /** 主舞台右侧常驻三大核心扩充玩法大图标：「研发」「操盘」「外勤」（随里程碑渐进开启并紧凑重排） */
+  /** 底部操控台正上方：彩绘象牙金镶钻经营扩展带（研发 / 外勤 / 操盘，与底舱暖香槟风格浑然一体） */
   private _buildSideHub(): void {
-    this._labBtn = this._makeStageIconButton(
-      ICONS.sideLab,
-      '研发',
+    const makeChip = (
+      iconPath: string,
+      title: string,
+      onTap: () => void,
+      opts?: { badge?: PIXI.Container; dot?: PIXI.Graphics },
+    ): PIXI.Container => {
+      const wrap = new PIXI.Container();
+      const cw = 152;
+      const ch = 46;
+      const bg = createNineSlice2x(
+        { path: UI_SLICES.v16PillIvoryGold, pad2x: 0, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+        cw, ch, true,
+      );
+      const ic = makeStickerSprite(iconPath, 44, 44, true);
+      ic.position.set(-42, -2);
+      const lbl = makeText(title, 20, 0x4A2B14, true);
+      lbl.anchor.set(0.5);
+      lbl.position.set(18, -0.5);
+      wrap.addChild(bg, ic, lbl);
+
+      if (opts?.dot) {
+        opts.dot.clear().lineStyle(2, 0xFFFFFF, 1).beginFill(0xFF2E4D, 1).drawCircle(cw / 2 - 12, -ch / 2 + 5, 6.8).endFill();
+        opts.dot.visible = false;
+        wrap.addChild(opts.dot);
+      }
+      if (opts?.badge) {
+        opts.badge.position.set(36, 18);
+        wrap.addChild(opts.badge);
+      }
+      wrap.eventMode = 'static';
+      wrap.cursor = 'pointer';
+      wrap.hitArea = new PIXI.Rectangle(-cw / 2 - 4, -ch / 2 - 4, cw + 8, ch + 8);
+      wrap.on('pointerdown', () => wrap.scale.set(0.93));
+      const rel = (): void => { wrap.scale.set(1); };
+      wrap.on('pointerup', rel);
+      wrap.on('pointerupoutside', rel);
+      wrap.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
+        e.stopPropagation();
+        AudioManager.play('ui_click');
+        onTap();
+      });
+      return wrap;
+    };
+
+    this._labBtn = makeChip(
+      ICONS.sideLab, '研发',
       () => this._recipeLabSheet.open(),
       { badge: this._labBadge },
     );
     TutorialManager.registerTarget('home.side_lab', this._labBtn);
 
-    this._dispatchBtn = this._makeStageIconButton(
-      ICONS.sideDispatch,
-      '外勤',
+    this._dispatchBtn = makeChip(
+      ICONS.sideDispatch, '外勤',
       () => this._dispatchSheet.open(),
       { dot: this._dispatchDot },
     );
     TutorialManager.registerTarget('home.side_dispatch', this._dispatchBtn);
 
-    this._stockBtn = this._makeStageIconButton(
-      ICONS.sideStock,
-      '操盘',
+    this._stockBtn = makeChip(
+      ICONS.sideStock, '操盘',
       () => this._stockSheet.open(),
       { dot: this._stockDot },
     );
@@ -671,19 +908,30 @@ export class HomeScene implements Scene {
     });
     this._setQuestIcon(false);
 
-    // 2. 右上：饱满珊瑚金主升级大按钮 (266×92) + 右上角内嵌倍率胶囊
-    this._ctaPeachSprite.visible = false;
+    // 2. 右上：彩绘高光皇家金主升级大按钮 (268×92) + 斜向扫光 + 长按连续狂升 + 彩绘倍率胶囊
     this._ctaMainTxt.anchor.set(0.5);
-    this._ctaMainTxt.position.set(0, -14);
+    this._ctaMainTxt.position.set(0, -17);
     this._ctaSubTxt.anchor.set(0.5);
-    this._ctaSubTxt.position.set(0, 21);
+    this._ctaSubTxt.position.set(0, 12);
+    this._ctaHoldHint.anchor.set(0.5);
+    this._ctaHoldHint.position.set(0, 31);
+
+    this._ctaShimmerMask.beginFill(0xFFFFFF).drawRoundedRect(-126, -40, 252, 80, 22).endFill();
+    this._ctaShimmerBeam
+      .beginFill(0xFFFFFF, 0.42)
+      .drawPolygon([-18, -56, 18, -56, -24, 56, -60, 56])
+      .endFill();
+    this._ctaShimmerBeam.mask = this._ctaShimmerMask;
+    this._ctaShimmerBeam.x = -180;
 
     this._buyModeTxt.anchor.set(0.5);
+    this._buyModeTxt.position.set(0, -0.5);
     this._buyModePill.addChild(this._buyModePillBg, this._buyModeTxt);
-    this._buyModePill.position.set(98, -42);
+    this._buyModePill.position.set(96, -43);
     this._buyModePill.eventMode = 'static';
     this._buyModePill.cursor = 'pointer';
     this._buyModePill.hitArea = new PIXI.Rectangle(-44, -20, 88, 40);
+    this._buyModePill.on('pointerdown', (e: PIXI.FederatedPointerEvent) => e.stopPropagation());
     this._buyModePill.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
       e.stopPropagation();
       AudioManager.play('ui_click');
@@ -696,50 +944,65 @@ export class HomeScene implements Scene {
     this._refreshBuyModeBadge();
 
     this._ctaWrap.addChild(
-      this._ctaCoralSprite,
-      this._ctaPeachSprite,
+      this._ctaGoldSkin,
+      this._ctaAmberSkin,
+      this._ctaShimmerMask,
+      this._ctaShimmerBeam,
       this._ctaMainTxt,
       this._ctaSubTxt,
+      this._ctaHoldHint,
       this._buyModePill,
     );
+    this._drawCtaSkin(true);
     this._ctaWrap.eventMode = 'static';
     this._ctaWrap.cursor = 'pointer';
-    this._ctaWrap.hitArea = new PIXI.Rectangle(-133, -46, 266, 92);
-    this._ctaWrap.on('pointerdown', () => {
+    this._ctaWrap.hitArea = new PIXI.Rectangle(-134, -46, 268, 92);
+    this._ctaWrap.on('pointerdown', (e: PIXI.FederatedPointerEvent) => {
+      e.stopPropagation();
       TweenManager.cancelTarget(this._ctaWrap.scale);
-      this._ctaWrap.scale.set(0.95);
+      this._ctaWrap.scale.set(0.94);
+      this._ctaHolding = true;
+      this._ctaHoldElapsed = 0;
+      this._ctaHoldTick = 0;
+      this._ctaDidRepeat = false;
+      this._ctaLastGlobal.copyFrom(e.global);
     });
     const releaseCta = (): void => {
+      this._ctaHolding = false;
       TweenManager.to({ target: this._ctaWrap.scale, props: { x: 1, y: 1 }, duration: 0.16, ease: Ease.easeOutBack });
     };
     this._ctaWrap.on('pointerup', releaseCta);
     this._ctaWrap.on('pointerupoutside', releaseCta);
     this._ctaWrap.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
       e.stopPropagation();
+      if (this._ctaDidRepeat) {
+        this._ctaDidRepeat = false;
+        return;
+      }
       this._upgradeSkill(e.global);
     });
 
-    // 3. 下层：5 大精品店导航栏（未开放页签显示精致鎏金小锁头，点击弹出明确解锁提示）
+    // 3. 下层：5 大统一全彩 3D 珐琅导航栏（全彩高亮立体图标，告别灰白草图风格割裂）
     const W = Game.logicWidth;
-    const navDefs: [string, string, string, string, FeatureId | null, string, () => void][] = [
-      ['产业', ICONS.shop, ICONS.shopOff, '产业', 'nav_shop', 'home.nav_shop', () => { this._setActiveNav(0); this._shopSheet.open(); }],
-      ['伙伴', ICONS.rose, ICONS.roseOff, '伙伴', 'nav_hero', 'home.nav_hero', () => { this._setActiveNav(1); this._heroPage.open(); }],
-      ['店员', ICONS.staff, ICONS.staffOff, '店员', 'nav_staff', 'home.nav_staff', () => { this._setActiveNav(2); this._staffSheet.open(); }],
-      ['剧场', ICONS.story, ICONS.storyOff, '剧场', null, 'home.nav_story', () => { this._setActiveNav(3); this._storySheet.open(); }],
-      ['衣橱', ICONS.wardrobe, ICONS.wardrobeOff, '衣橱', 'nav_wardrobe', 'home.nav_wardrobe', () => { this._setActiveNav(4); this._outfitSheet.open(); }],
+    const navDefs: [string, string, string, FeatureId | null, string, () => void][] = [
+      ['产业', ICONS.shop, '产业', 'nav_shop', 'home.nav_shop', () => { this._setActiveNav(0); this._shopSheet.open(); }],
+      ['伙伴', ICONS.rose, '伙伴', 'nav_hero', 'home.nav_hero', () => { this._setActiveNav(1); this._heroPage.open(); }],
+      ['店员', ICONS.staff, '店员', 'nav_staff', 'home.nav_staff', () => { this._setActiveNav(2); this._staffSheet.open(); }],
+      ['剧场', ICONS.story, '剧场', null, 'home.nav_story', () => { this._setActiveNav(3); this._storySheet.open(); }],
+      ['衣橱', ICONS.wardrobe, '衣橱', 'nav_wardrobe', 'home.nav_wardrobe', () => { this._setActiveNav(4); this._outfitSheet.open(); }],
     ];
     const colW = W / navDefs.length;
-    navDefs.forEach(([key, onIco, offIco, title, featureId, anchorId, onOpen], idx) => {
+    navDefs.forEach(([key, icoPath, title, featureId, anchorId, onOpen], idx) => {
       const wrap = new PIXI.Container();
       wrap.position.set(colW * idx + colW / 2, 184);
 
       const activeBg = makeStickerSprite(UI_SLICES.v8NavTabActive, 146, 122, true);
       activeBg.position.set(0, 0);
 
-      const iconOn = makeStickerSprite(onIco, 78, 78, true);
-      iconOn.position.set(0, -18);
-      const iconOff = makeStickerSprite(offIco, 70, 70, true);
-      iconOff.position.set(0, -15);
+      const iconWrap = new PIXI.Container();
+      iconWrap.position.set(0, -17);
+      const icon = makeStickerSprite(icoPath, 76, 76, true);
+      iconWrap.addChild(icon);
 
       const label = makeText(title, 21, COLORS.ink, true);
       label.anchor.set(0.5);
@@ -765,7 +1028,7 @@ export class HomeScene implements Scene {
       lockBadge.addChild(lockRing, lockIco);
       lockBadge.visible = false;
 
-      wrap.addChild(activeBg, iconOn, iconOff, label, dot, lockBadge);
+      wrap.addChild(activeBg, iconWrap, label, dot, lockBadge);
       wrap.eventMode = 'static';
       wrap.cursor = 'pointer';
       wrap.hitArea = new PIXI.Rectangle(-colW / 2, -62, colW, 124);
@@ -789,7 +1052,7 @@ export class HomeScene implements Scene {
       });
 
       this._navLayer.addChild(wrap);
-      this._navTabs.push({ wrap, activeBg, iconOn, iconOff, label, dot, lockBadge, featureId, key });
+      this._navTabs.push({ wrap, activeBg, iconWrap, icon, label, dot, lockBadge, featureId, key });
       TutorialManager.registerTarget(anchorId, wrap);
     });
     this._setActiveNav(0);
@@ -808,13 +1071,15 @@ export class HomeScene implements Scene {
     const cur = GameState.save.buyMode;
     const label = BUY_MODE_CYCLE.find(([m]) => m === cur)?.[1] ?? '×1';
     this._buyModeTxt.text = label;
-    const pw = Math.max(66, this._buyModeTxt.width + 26);
+    const pw = Math.max(70, this._buyModeTxt.width + 32);
     const ph = 30;
-    this._buyModePillBg.clear()
-      .lineStyle(2, 0xD9A44E, 1)
-      .beginFill(0xFFF9E8, 0.98)
-      .drawRoundedRect(-pw / 2, -ph / 2, pw, ph, ph / 2)
-      .endFill();
+    for (const c of this._buyModePillBg.removeChildren()) c.destroy({ children: true });
+    this._buyModePillBg.addChild(
+      createNineSlice2x(
+        { path: UI_SLICES.v16PillIvoryGold, pad2x: 0, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+        pw, ph, true,
+      ),
+    );
   }
 
   private _setActiveNav(index: number): void {
@@ -826,72 +1091,145 @@ export class HomeScene implements Scene {
       const unlocked = !t.featureId || isFeatureUnlocked(save, t.featureId);
       const on = unlocked && idx === effectiveIdx;
       t.activeBg.visible = on;
-      t.iconOn.visible = on;
-      t.iconOff.visible = !on;
-      t.iconOff.alpha = unlocked ? 1 : 0.56;
-      t.label.alpha = unlocked ? 1 : 0.65;
-      t.label.style.fill = on ? 0x4A2E14 : 0x6B523C;
+      // 全部 5 枚导航均保持全彩立体高光质感，选中态抬起放大+暖金光托，未选态全彩柔和收拢
+      t.iconWrap.y = on ? -20 : -15;
+      t.iconWrap.scale.set(on ? 1.05 : 0.92);
+      t.iconWrap.alpha = unlocked ? (on ? 1 : 0.95) : 0.48;
+      t.label.alpha = unlocked ? 1 : 0.62;
+      t.label.style.fill = on ? 0x4A2A0E : 0x6B4F35;
       t.lockBadge.visible = !unlocked;
       if (!unlocked) t.dot.visible = false;
     });
   }
 
-  /** 根据 7 阶段里程碑动态显隐侧边栏按钮并向上紧凑排列（杜绝未解锁留白空洞） */
+  private _drawCtaSkin(affordable: boolean): void {
+    this._ctaGoldSkin.visible = affordable;
+    this._ctaAmberSkin.visible = !affordable;
+    if (affordable) {
+      this._ctaMainTxt.style.fill = 0xFFFFFF;
+      this._ctaMainTxt.style.stroke = JEWEL.goldStroke;
+      this._ctaSubTxt.style.fill = 0xFFF7C2;
+      this._ctaSubTxt.style.stroke = JEWEL.goldStroke;
+      this._ctaHoldHint.style.fill = 0xFFF0C4;
+    } else {
+      this._ctaMainTxt.style.fill = 0xFFFDF8;
+      this._ctaMainTxt.style.stroke = 0x7A3218;
+      this._ctaSubTxt.style.fill = 0xFFF2DC;
+      this._ctaSubTxt.style.stroke = 0x7A3218;
+      this._ctaHoldHint.style.fill = 0xFFE6C8;
+    }
+    this._ctaShimmerBeam.visible = affordable;
+  }
+
+  /** 根据 7 阶段里程碑动态排布左侧留存列、右侧黄金 IAA 5连列与底部水平经营扩展条 */
   private _syncFeatureVisibility(): void {
     const save = GameState.save;
     const W = Game.logicWidth;
-    const sideColX = 58;
-    const firstRowY = this._topDockY + 198;
-    const stepY = 108;
+    const sideX = 56;
+    const firstRowY = this._topDockY + 236;
+    const stepY = 102;
 
-    const welfareOpen = isFeatureUnlocked(save, 'side_welfare');
-    this._quickLeftPill.visible = welfareOpen;
-    this._quickLeftPill.position.set(sideColX, firstRowY);
+    const afterIntro = save.tutorialStep >= 1;
+    const { retentionUnlocked, boostersUnlocked } = getSideRailUnlockPhase(save);
+    const showRetention = afterIntro && retentionUnlocked;
+    const showBoosters = afterIntro && boostersUnlocked;
 
+    // 左侧留存列（核心 5 步完成后开放 7天签到 / 在线领奖 / 每日活跃 / 女王殿堂；微聊在开首店遇陆屿后即出现）
+    const leftRetNodes = [this._checkinBtn, this._onlineBtn, this._dailyBtn, this._palaceBtn];
+    this._leftRail.visible = showRetention;
+    this._leftRail.position.set(sideX, firstRowY);
+    leftRetNodes.forEach((n, idx) => {
+      if (n) {
+        n.visible = showRetention;
+        n.position.set(0, idx * stepY);
+      }
+    });
+
+    const leftRetCount = showRetention ? leftRetNodes.length : 0;
+    const phoneOpen = afterIntro && isFeatureUnlocked(save, 'side_phone');
+    this._quickPhonePill.visible = phoneOpen;
+    this._quickPhonePill.position.set(sideX, firstRowY + leftRetCount * stepY);
+
+    // 奇遇徽章紧贴左侧列最底部动态浮现
+    const leftBaseCount = leftRetCount + (phoneOpen ? 1 : 0);
+    this._relayoutEventPin(firstRowY + leftBaseCount * stepY);
+    const leftTotalCount = leftBaseCount + (this._pendingEvent ? 1 : 0);
+
+    // 右侧黄金 IAA 柱：核心 5 步后先亮【财神急单 / 收益转盘】，阶段 3（side_welfare）补齐【连点器 / 自动营业】
+    const rightVisible: PIXI.Container[] = [];
+    const rightPairs: Array<[PIXI.Container | null, boolean]> = [
+      [this._rush10Btn, showRetention],
+      [this._wheelBtn, showRetention],
+      [this._multiTapBtn, showBoosters],
+      [this._autoTapBtn, showBoosters],
+    ];
+    this._rightIaaRail.position.set(W - sideX, firstRowY);
+    for (const [node, vis] of rightPairs) {
+      if (!node) continue;
+      node.visible = vis;
+      if (vis) {
+        node.position.set(0, rightVisible.length * stepY);
+        rightVisible.push(node);
+      }
+    }
+    this._rightIaaRail.visible = rightVisible.length > 0;
+
+    // 左右浅灰半透明磨砂底托（按当前已开放的图标数自适应绘制，未开放时彻底隐藏保持画面纯净）
+    this._leftRailDock.clear();
+    this._rightRailDock.clear();
+    const dockW = 94;
+    const topY = firstRowY - 52;
+    if (leftTotalCount > 0) {
+      const leftH = (leftTotalCount - 1) * stepY + 52 + 52;
+      this._leftRailDock
+        .lineStyle(1.2, 0xFFFFFF, 0.28)
+        .beginFill(0x232630, 0.28)
+        .drawRoundedRect(sideX - dockW / 2, topY, dockW, leftH, 26)
+        .endFill();
+    }
+    if (rightVisible.length > 0) {
+      const rightH = (rightVisible.length - 1) * stepY + 52 + 68;
+      this._rightRailDock
+        .lineStyle(1.2, 0xFFFFFF, 0.28)
+        .beginFill(0x232630, 0.28)
+        .drawRoundedRect(W - sideX - dockW / 2, topY, dockW, rightH, 26)
+        .endFill();
+    }
+
+    // 开发态极简 GM 调试胶囊（放在顶栏左下方小角落，线上真机不可见）
     const isDev = Platform.isDevtools || !Platform.isMinigame;
-    this._devGmPill.visible = isDev && !welfareOpen;
-    this._devGmPill.position.set(66, this._topDockY + 132);
-    this._quickDrawer.position.set(16, (welfareOpen ? firstRowY : this._topDockY + 110) + 58);
+    this._devGmPill.visible = isDev;
+    this._devGmPill.position.set(56, this._topDockY + 132);
+    this._quickDrawer.position.set(16, this._topDockY + 154);
 
     this._buyModePill.visible = isFeatureUnlocked(save, 'buy_mode');
 
-    // 右侧已解锁入口自动向上紧凑排布
-    const phoneOpen = isFeatureUnlocked(save, 'side_phone');
+    // 底部操控台正上方：彩绘象牙金镶钻经营扩展带（研发 / 外勤 / 操盘）
     const labOpen = isFeatureUnlocked(save, 'side_lab');
     const dispatchOpen = isFeatureUnlocked(save, 'side_dispatch');
     const stockOpen = isFeatureUnlocked(save, 'side_stock');
-
-    this._quickPhonePill.visible = phoneOpen;
-    let rightRow = 0;
-    if (phoneOpen) {
-      this._quickPhonePill.position.set(W - sideColX, firstRowY + rightRow * stepY);
-      rightRow += 1;
-    }
-
-    this._sideHubLayer.position.set(W - sideColX, firstRowY);
+    const visibleChips: PIXI.Container[] = [];
     if (this._labBtn) {
       this._labBtn.visible = labOpen;
-      if (labOpen) {
-        this._labBtn.position.set(0, rightRow * stepY);
-        rightRow += 1;
-      }
+      if (labOpen) visibleChips.push(this._labBtn);
     }
     if (this._dispatchBtn) {
       this._dispatchBtn.visible = dispatchOpen;
-      if (dispatchOpen) {
-        this._dispatchBtn.position.set(0, rightRow * stepY);
-        rightRow += 1;
-      }
+      if (dispatchOpen) visibleChips.push(this._dispatchBtn);
     }
     if (this._stockBtn) {
       this._stockBtn.visible = stockOpen;
-      if (stockOpen) {
-        this._stockBtn.position.set(0, rightRow * stepY);
-        rightRow += 1;
-      }
+      if (stockOpen) visibleChips.push(this._stockBtn);
     }
-
-    this._relayoutEventPin(welfareOpen ? firstRowY + stepY : firstRowY);
+    const chipGap = 160;
+    const totalSpan = (visibleChips.length - 1) * chipGap;
+    visibleChips.forEach((chip, i) => {
+      chip.position.set(-totalSpan / 2 + i * chipGap, 0);
+    });
+    this._sideHubLayer.visible = visibleChips.length > 0;
+    this._sideHubLayer.position.set(W / 2, this._consoleTopY - 38);
+    // 爆单热度标签动态抬高到扩展带正上方，彻底杜绝遮挡
+    this._feverBadge.position.set(W / 2, visibleChips.length > 0 ? -94 : -46);
   }
 
   private _setQuestIcon(done: boolean): void {
@@ -936,15 +1274,16 @@ export class HomeScene implements Scene {
     this._roseSlot.position.set(508, 14);
     this._cashSlot.position.set(508, 62);
 
-    // 垂挂鎏金章节牌 + 左右两侧大号彩绘图标列（无笨重横框）
-    this._chapterTab.position.set(W / 2, topDockY + 132);
+    // 垂挂鎏金章节牌 + 双产速高亮宝石铭牌（点赚 / 秒赚）
+    this._chapterTab.position.set(W / 2, topDockY + 130);
+    this._rateStrip.position.set(W / 2, topDockY + 174);
 
     // 3. 底部双层一体化操控台
     const consoleTop = bottom - CONSOLE_H;
     this._consoleTopY = consoleTop;
-    this._stageCenterAnchor.position.set(W / 2, Math.round((topDockY + 160 + consoleTop) * 0.52));
+    this._stageCenterAnchor.position.set(W / 2, Math.round((topDockY + 190 + consoleTop) * 0.52));
     this._stageMask.clear().beginFill(0xFFFFFF).drawRect(0, 0, W, consoleTop + 26).endFill();
-    this._livingStage.setStageBounds(topDockY + 156, consoleTop + 22);
+    this._livingStage.setStageBounds(topDockY + 188, consoleTop + 16);
 
     this._bottomConsole.position.set(0, consoleTop);
     this._consoleTraySprite.position.set(0, -12);
@@ -955,7 +1294,7 @@ export class HomeScene implements Scene {
 
     this._questCard.position.set(18, 16);
     this._ctaWrap.position.set(W - 18 - 133, 62);
-    this._feverBadge.position.set(W / 2, -24);
+    this._feverBadge.position.set(W / 2, -84);
 
     this._relayoutOrders(consoleTop);
     this._syncFeatureVisibility();
@@ -1056,12 +1395,12 @@ export class HomeScene implements Scene {
   }
 
   private _placeOrder(entry: OrderBubble, consoleTop: number): void {
-    // 分列原设站立女主左右两侧下半区，与上方功能图标列保持充裕留白
+    // 放置在中央主舞台内侧，与左右双轨宝石徽章留出充足间距
     const W = Game.logicWidth;
-    const xs = [142, W - 142];
-    const ys = [consoleTop - 384, consoleTop - 296];
-    entry.baseY = ys[entry.slot] ?? consoleTop - 340;
-    entry.node.position.set(xs[entry.slot] ?? 142, entry.baseY);
+    const xs = [212, W - 212];
+    const ys = [consoleTop - 376, consoleTop - 292];
+    entry.baseY = ys[entry.slot] ?? consoleTop - 336;
+    entry.node.position.set(xs[entry.slot] ?? 212, entry.baseY);
   }
 
   private _relayoutOrders(consoleTop: number): void {
@@ -1109,13 +1448,13 @@ export class HomeScene implements Scene {
     );
     dot.visible = true;
     this._eventPinLayer.addChild(pin);
-    this._relayoutEventPin(this._topDockY + 306);
+    this._syncFeatureVisibility();
   }
 
   private _relayoutEventPin(y: number): void {
     this._eventBaseY = y;
     const child = this._eventPinLayer.children[0];
-    if (child) child.position.set(58, y);
+    if (child) child.position.set(56, y);
   }
 
   private async _openStreetEventModal(): Promise<void> {
@@ -1123,28 +1462,9 @@ export class HomeScene implements Scene {
     if (!ev) return;
     this._pendingEvent = null;
     for (const c of this._eventPinLayer.removeChildren()) c.destroy({ children: true });
+    this._syncFeatureVisibility();
     await DecisionModal.open(ev);
     this._refreshHud();
-  }
-
-  private _showEmpireBuffs(): void {
-    const syn = GameState.synergies;
-    const save = GameState.save;
-    const lines = [
-      `• 当前赛季：第 ${save.season} 季（永久倍率 ×${syn.seasonMult.toFixed(2)}）`,
-      `• 全门店光环加成：+${Math.round((syn.allShopMult - 1) * 100)}%`,
-      `• 全员店员干劲加成：+${Math.round((syn.staffMult - 1) * 100)}%`,
-      `• 门店开店/升级减免：-${Math.round(syn.costDiscount * 100)}%`,
-      `• 陆屿手艺暴击率：${Math.round(syn.critChance * 100)}%（触发×3）`,
-      `• 江叙白自动接单：${syn.autoTapPerSec.toFixed(1)} 次/秒`,
-      `• 高定衣橱与知名度：+${Math.round((syn.outfitBonus + syn.fameBonus) * 100)}%`,
-      `• 商业帝国总乘区：×${syn.empireMult.toFixed(2)}`,
-    ];
-    void showDialog({
-      title: '商业帝国增益总览',
-      content: lines.join('\n'),
-      confirmText: '继续扩张',
-    });
   }
 
   private _onTap(e: PIXI.FederatedPointerEvent): void {
@@ -1155,7 +1475,8 @@ export class HomeScene implements Scene {
     const res = GameState.tap();
     AudioManager.play(res.crit ? 'coin_gain' : 'coin_tap');
     Platform.vibrateShort('light');
-    this._livingStage.triggerJoyReaction(e.global, this._walletGlobalPos(), res.crit ? 6 : 3);
+    const burst = res.crit ? 14 : GameState.multiTapMult > 1 ? 10 : 7;
+    this._livingStage.triggerJoyReaction(e.global, this._walletGlobalPos(), burst, res.crit);
 
     const showInsp = res.inspirationGained > 0 && isFeatureUnlocked(GameState.save, 'side_lab');
     const text = res.crit
@@ -1163,8 +1484,8 @@ export class HomeScene implements Scene {
       : showInsp
         ? `+¥${formatMoney(res.amount)} · ✦灵感+1`
         : `+¥${formatMoney(res.amount)}`;
-    const col = res.crit ? 0xFFE896 : 0xFFFFFF;
-    this._spawnFloatText(e.global, text, col, res.crit ? 34 : 28);
+    const col = res.crit ? 0xFFE87C : 0xFFFFFF;
+    this._spawnFloatText(e.global, text, col, res.crit ? 36 : 29);
     this._refreshHud();
   }
 
@@ -1185,17 +1506,20 @@ export class HomeScene implements Scene {
     });
   }
 
-  private _upgradeSkill(globalPos?: PIXI.Point): void {
+  private _upgradeSkill(globalPos?: PIXI.Point, isRepeat = false): void {
     if (GameState.upgradeSkill(GameState.save.buyMode)) {
       AudioManager.play('upgrade');
-      Platform.vibrateShort('medium');
-      this._livingStage.triggerJoyReaction(globalPos, undefined, 0);
-    } else {
-      // 缺钱点击时不再弹冷冰冰的灰色禁用，而是直接触发一次手工制作产金并轻提示进度
+      if (!isRepeat) Platform.vibrateShort('medium');
+      this._livingStage.triggerUpgradeCelebration(globalPos, this._walletGlobalPos());
+      if (globalPos) {
+        this._spawnFloatText(globalPos, `✦ 手艺 Lv.${GameState.save.skillLevel}!`, 0xFFE57F, 30);
+      }
+    } else if (!isRepeat) {
+      // 缺钱点击时直接触发一次手工制作产金并爆发撒钱喷泉
       const res = GameState.tap();
       AudioManager.play('coin_tap');
       if (globalPos) {
-        this._livingStage.triggerJoyReaction(globalPos, this._walletGlobalPos(), 3);
+        this._livingStage.triggerJoyReaction(globalPos, this._walletGlobalPos(), 7, res.crit);
         this._spawnFloatText(globalPos, `+¥${formatMoney(res.amount)}`, 0xFFF4C2, 26);
       }
     }
@@ -1206,39 +1530,52 @@ export class HomeScene implements Scene {
     const got = GameState.claimQuest();
     if (got.cash <= 0) return;
     AudioManager.play('coin_gain');
+    this._livingStage.triggerUpgradeCelebration(undefined, this._walletGlobalPos());
     ToastManager.show(`✦ 目标达成 +¥${formatMoney(got.cash)} · 玫瑰+${got.roses}`, 'success');
     this._refreshHud();
-  }
-
-  private _liveBoost(): void {
-    Platform.showRewardedVideo('liveBoost', () => {
-      GameState.startLiveBoost();
-      ToastManager.show('✦ 直播开启 · 全场收益翻倍！', 'success');
-    });
-  }
-
-  private _rushOrder(): void {
-    const now = Date.now();
-    if (rushOrdersLeftToday(GameState.save, now) <= 0) {
-      ToastManager.show('今日急单已满额完成');
-      return;
-    }
-    if (rushOrderCooldownLeft(GameState.save, now) > 0) {
-      ToastManager.show('豪门急单派送中，请稍候');
-      return;
-    }
-    Platform.showRewardedVideo('rushOrder', () => {
-      const amount = GameState.claimRushOrder();
-      AudioManager.play('coin_gain');
-      ToastManager.show(`✦ 急单送达 +¥${formatMoney(amount)}`, 'success');
-    });
   }
 
   private _update(dt: number): void {
     if (!this.container.visible || !this.container.parent) return;
     this._animTime += dt;
 
+    // 驱动 Spine 苏晚爆单/自动营业律动状态
+    this._livingStage.setFeverActive(GameState.feverActive || GameState.autoTapActive);
     this._livingStage.update(dt);
+
+    // 顶栏 60fps 精确到元丝滑滚动印钞机！
+    const targetMoney = GameState.save.money;
+    if (Math.abs(targetMoney - this._displayMoney) < 0.8) {
+      this._displayMoney = targetMoney;
+    } else {
+      this._displayMoney += (targetMoney - this._displayMoney) * Math.min(1, dt * 14);
+    }
+    this._moneyTxt.text = formatExactMoney(this._displayMoney);
+    this._moneyTxt.scale.set(1);
+    if (this._moneyTxt.width > 112) this._moneyTxt.scale.set(112 / this._moneyTxt.width);
+
+    // 主升级按钮斜向扫光动画 + 长按连续狂升检测
+    if (this._ctaAffordable) {
+      this._ctaShimmerPhase = (this._ctaShimmerPhase + dt) % 2.5;
+      if (this._ctaShimmerPhase < 0.72) {
+        this._ctaShimmerBeam.visible = true;
+        this._ctaShimmerBeam.x = -180 + (this._ctaShimmerPhase / 0.72) * 380;
+      } else {
+        this._ctaShimmerBeam.visible = false;
+      }
+    }
+    if (this._ctaHolding) {
+      this._ctaHoldElapsed += dt;
+      if (this._ctaHoldElapsed >= 0.30) {
+        this._ctaHoldTick += dt;
+        if (this._ctaHoldTick >= 0.085) {
+          this._ctaHoldTick = 0;
+          this._ctaDidRepeat = true;
+          this._upgradeSkill(this._ctaLastGlobal, true);
+        }
+      }
+    }
+
     for (const o of this._orders) {
       o.node.y = o.baseY + Math.sin(this._animTime * 2.5 + o.phase) * 4.2;
     }
@@ -1336,11 +1673,18 @@ export class HomeScene implements Scene {
     if (this._titleTxt.width > 356) this._titleTxt.scale.set(356 / this._titleTxt.width);
 
     const incVal = GameState.incomePerSec;
-    this._wealthTxt.text = incVal > 0
-      ? `身价 ¥${formatMoney(save.netWorth)} · +${formatMoney(incVal)}/秒`
-      : `身价 ¥${formatMoney(save.netWorth)}`;
+    const tapVal = GameState.tapValueNow;
+    this._wealthTxt.text = `身价 ¥${formatMoney(save.netWorth)}`;
     this._wealthTxt.scale.set(1);
     if (this._wealthTxt.width > 328) this._wealthTxt.scale.set(328 / this._wealthTxt.width);
+
+    this._tapRateTxt.text = `点赚 +¥${formatMoney(tapVal)}/次`;
+    this._tapRateTxt.scale.set(1);
+    if (this._tapRateTxt.width > 184) this._tapRateTxt.scale.set(184 / this._tapRateTxt.width);
+
+    this._secRateTxt.text = `秒赚 +¥${formatMoney(incVal)}/秒`;
+    this._secRateTxt.scale.set(1);
+    if (this._secRateTxt.width > 184) this._secRateTxt.scale.set(184 / this._secRateTxt.width);
 
     const pendingBattle = pendingBattleChapter(save);
     const goal = nextGoal(save);
@@ -1352,9 +1696,11 @@ export class HomeScene implements Scene {
       .endFill();
 
     this._rosesTxt.text = String(save.roses);
-    this._moneyTxt.text = formatMoney(save.money);
-    this._moneyTxt.scale.set(1);
-    if (this._moneyTxt.width > 94) this._moneyTxt.scale.set(94 / this._moneyTxt.width);
+    // _moneyTxt 由 _update 逐帧精确插值更新（formatExactMoney）
+    if (Math.abs(save.money - this._displayMoney) > Math.max(100, save.money * 0.5)) {
+      this._displayMoney = save.money;
+      this._moneyTxt.text = formatExactMoney(this._displayMoney);
+    }
 
     if (pendingBattle) {
       this._chapterTxt.text = `第${pendingBattle.id}章 · ${pendingBattle.title}`;
@@ -1387,7 +1733,7 @@ export class HomeScene implements Scene {
 
     this._drawFeverBadge();
 
-    // 手艺升级大按钮：有钱时果冻珊瑚金，攒钱时暖杏珠光（永不置灰！）
+    // 高对比度皇家流光金主升级大按钮
     const skillCount = resolveSkillBuyCount(save, save.buyMode);
     const cost = skillUpgradeCostN(save.skillLevel, skillCount);
     const affordable = save.money >= cost;
@@ -1396,20 +1742,28 @@ export class HomeScene implements Scene {
     this._ctaSubTxt.text = `Lv.${save.skillLevel} · ¥${formatMoney(cost)}`;
     if (this._ctaAffordable !== affordable) {
       this._ctaAffordable = affordable;
-      this._ctaCoralSprite.visible = affordable;
-      this._ctaPeachSprite.visible = !affordable;
-      this._ctaMainTxt.style.fill = affordable ? 0xFFFFFF : 0x5B3A1E;
-      this._ctaMainTxt.style.stroke = affordable ? 0x8F2E26 : 0xFFFDF8;
-      this._ctaSubTxt.style.fill = affordable ? 0xFFF9EE : 0x7D5632;
-      this._ctaSubTxt.style.stroke = affordable ? 0x8F2E26 : 0xFFFDF8;
+      this._drawCtaSkin(affordable);
     }
 
-    const boostLeft = (save.boostUntil - now) / 1000;
-    const cd = rushOrderCooldownLeft(save, now);
-    const rushReady = cd <= 0 && rushOrdersLeftToday(save, now) > 0;
-    this._rushDrawerLabel.text = cd > 0 ? `急单冷却 ${formatDuration(cd)}` : '豪门急单（秒到账）';
-    this._boostDrawerLabel.text = boostLeft > 0 ? `直播中 ${formatDuration(boostLeft)}` : '开启直播（收益×2）';
-    this._quickDot.visible = rushReady;
+    // 刷新左侧留存列角标与在线实时倒计时
+    this._checkinDot.visible = canClaimCheckinToday(save, now);
+    const onlineStat = nextOnlineMilestoneStatus(save, now);
+    this._onlineDot.visible = onlineStat.claimableCount > 0;
+    this._onlineSubTxt.text = onlineStat.allDone
+      ? '已领完'
+      : onlineStat.claimableCount > 0
+        ? '可领取!'
+        : formatClock(onlineStat.leftSec);
+    this._renderCornerCountBadge(this._dailyBadge, dailyClaimableCount(save, now), 0xFF2E4D);
+
+    // 刷新右侧黄金 IAA 5 连柱实时角标与倒计时
+    this._rush10SubTxt.text = `×10急单`;
+    const wheelLeft = GameState.wheelLeftSec;
+    this._wheelSubTxt.text = wheelLeft > 0 ? `×${GameState.wheelMult} ${formatClock(wheelLeft)}` : '2~10倍';
+    const multiLeft = GameState.multiTapLeftSec;
+    this._multiTapSubTxt.text = multiLeft > 0 ? `×${GameState.multiTapMult} ${formatClock(multiLeft)}` : '×4暴增';
+    const autoLeft = GameState.autoTapLeftSec;
+    this._autoTapSubTxt.text = autoLeft > 0 ? `开 ${formatClock(autoLeft)}` : '免费开';
 
     const phoneNews = unreadChatCount(save) + unlikedMomentCount(save);
     this._renderCornerCountBadge(this._phoneBadge, phoneNews, 0xF0554D);
@@ -1483,24 +1837,11 @@ export class HomeScene implements Scene {
       GameState.flush();
       return;
     }
-    const double = await showDialog({
-      title: '离线营收报告',
-      content: `你离开的 ${formatDuration(off.seconds)} 里，旗下产业共入账 ¥${formatMoney(off.amount)}！`,
-      confirmText: '看广告双倍入账',
-      cancelText: '直接收下',
+    await OfflineModal.show(off.seconds, off.amount, () => {
+      this._livingStage.triggerUpgradeCelebration(undefined, this._walletGlobalPos());
+      this._pulseWalletSlot();
     });
-    if (!double) {
-      GameState.claimOffline(1);
-      AudioManager.play('coin_gain');
-      return;
-    }
-    let rewarded = false;
-    await new Promise<void>((resolve) => {
-      Platform.showRewardedVideo('offlineDouble', () => { rewarded = true; }, resolve);
-    });
-    const got = GameState.claimOffline(rewarded ? 2 : 1);
-    AudioManager.play('coin_gain');
-    ToastManager.show(`入账 ¥${formatMoney(got)}`, 'success');
+    this._refreshHud();
   }
 
   private _onChapter(ch: ChapterDef): void {

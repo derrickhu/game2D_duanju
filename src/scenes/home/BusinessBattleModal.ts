@@ -1,12 +1,11 @@
 /**
- * 3 回合「商战底牌克制对决」+ 章节结尾「女主高光抉择」弹窗：
- * - 对手每回合亮出【口碑 / 资本 / 法务】盘外招意图与挑衅台词；
- * - 玩家根据养成动态构筑的三系王牌看破克制（口碑克资本、资本克法务、法务克口碑），触发 2.0x 破防打脸暴击！
- * - 累积 2 次克制即可解锁无视防御的「✦ 女王掀桌绝杀」直接清空残余气焰；
- * - 同时支持主线第 1~8 章恶人战与产业大地图 6 大城区「商圈冠名竞标战」。
+ * v19 暖奢都市短剧风「商战对决」+ 章节高光抉择弹窗（与整套游戏暖奶油香槟画风 100% 统一）：
+ * - 外壳回归游戏统一的暖白瓷鎏金高定面板（makeOrnatePanel），让上半区 636×316 全幅分屏对峙舞台（苏晚 vs 韩漫反派 + 飞翼 VS）成为绝对视觉焦点；
+ * - 中段精简为 1 条彩绘象牙金反派单句台词签 + 清爽女王绝杀槽；
+ * - 下半区采用与全局画风完全一致的清爽轻奢丝缎底牌卡（makeCouturePlaque），克制底牌以暖粉光晕+翡翠克制章+流光金破防钮清晰凸显，其余底牌克制柔和绝不抢镜。
  */
 import * as PIXI from 'pixi.js';
-import { ICONS, SHOP_ICONS, outfitFigurePath } from '@/data/art';
+import { BATTLE_ASSETS, ICONS, UI_SLICES, outfitFigurePath } from '@/data/art';
 import {
   CHAPTER_BATTLES,
   SUIT_META,
@@ -27,26 +26,85 @@ import { GameState } from '@/managers/GameState';
 import { TutorialManager } from '@/managers/TutorialManager';
 import { buildBattleHand, evaluateSuitRelation, resolveCardClash, type PlayerBattleCard } from '@/sim/battle';
 import { formatMoney } from '@/sim/format';
-import { Button } from '@/ui/Button';
-import { ProgressBar } from '@/ui/ProgressBar';
 import {
   COLORS,
+  createNineSlice2x,
   drawCreamCard,
   makeCouturePlaque,
   makeDisplayText,
   makeNumText,
   makeOrnatePanel,
-  makeRibbonBanner,
   makeRibbonHeader,
   makeStickerSprite,
   makeText,
 } from '@/ui/theme';
-import { showFigure } from '@/utils/assets';
+import { applyFit, fitCover, gameTexture, isTextureReady, showFigure, whenTextureReady } from '@/utils/assets';
 
-function counterSuitFor(enemySuit: BattleSuit): BattleSuit {
-  if (enemySuit === 'cap') return 'rep';
-  if (enemySuit === 'leg') return 'cap';
-  return 'leg';
+function rivalPortraitFor(enc: BattleEncounterDef): string {
+  if (enc.id === 'ch_1') return BATTLE_ASSETS.rivals.auntie;
+  if (enc.id === 'ch_3' || enc.id === 'ch_7') return BATTLE_ASSETS.rivals.heiress;
+  if (enc.id === 'ch_2' || enc.id === 'ch_5' || enc.id === 'ch_6') return BATTLE_ASSETS.rivals.tycoon;
+  return BATTLE_ASSETS.rivals.syndicate;
+}
+
+/** 彩绘高光立体大按钮（统一复用 v16 奢华金 / 暖玫瑰香槟 9-slice 贴图） */
+function makePaintedBtn(opts: {
+  width: number;
+  height: number;
+  label: string;
+  sub?: string;
+  gold?: boolean;
+  fontSize?: number;
+  onTap: () => void;
+}): PIXI.Container {
+  const wrap = new PIXI.Container();
+  const isGold = opts.gold !== false;
+  const skin = createNineSlice2x(
+    {
+      path: isGold ? UI_SLICES.v16BtnCtaGold : UI_SLICES.v16BtnCtaAmber,
+      pad2x: 0,
+      left2x: 56,
+      top2x: 36,
+      right2x: 56,
+      bottom2x: 36,
+    },
+    opts.width,
+    opts.height,
+    true,
+  );
+  const stroke = isGold ? 0x6B2E00 : 0x7A2D18;
+  const main = makeDisplayText(opts.label, opts.fontSize ?? 22, 0xFFFFFF, stroke, 3.8);
+  main.anchor.set(0.5);
+  main.position.set(0, opts.sub ? -10 : -1);
+  if (main.width > opts.width - 36) main.scale.set((opts.width - 36) / main.width);
+  wrap.addChild(skin, main);
+
+  if (opts.sub) {
+    const subTxt = makeDisplayText(opts.sub, 15, 0xFFF4CC, stroke, 2.6);
+    subTxt.anchor.set(0.5);
+    subTxt.position.set(0, 18);
+    if (subTxt.width > opts.width - 36) subTxt.scale.set((opts.width - 36) / subTxt.width);
+    wrap.addChild(subTxt);
+  }
+
+  wrap.eventMode = 'static';
+  wrap.cursor = 'pointer';
+  wrap.hitArea = new PIXI.Rectangle(-opts.width / 2, -opts.height / 2, opts.width, opts.height);
+  wrap.on('pointerdown', () => {
+    TweenManager.cancelTarget(wrap.scale);
+    wrap.scale.set(0.94);
+  });
+  const rel = (): void => {
+    TweenManager.to({ target: wrap.scale, props: { x: 1, y: 1 }, duration: 0.16, ease: Ease.easeOutBack });
+  };
+  wrap.on('pointerup', rel);
+  wrap.on('pointerupoutside', rel);
+  wrap.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
+    e.stopPropagation();
+    AudioManager.play('ui_click');
+    opts.onTap();
+  });
+  return wrap;
 }
 
 class BusinessBattleModalClass extends PIXI.Container {
@@ -74,7 +132,7 @@ class BusinessBattleModalClass extends PIXI.Container {
     }
     return this._runEncounter(enc, '▶ 进入本章逆袭剧情', () => {
       const roses = GameState.clearChapterBattle(ch.id);
-      return `✦ 打脸大捷！获赠心动玫瑰 +${roses}${enc.insiderReward > 0 ? ` · 内幕券 +${enc.insiderReward}` : ''}`;
+      return `✦ 完胜！玫瑰 +${roses}${enc.insiderReward > 0 ? ` · 内幕券 +${enc.insiderReward}` : ''}`;
     });
   }
 
@@ -92,7 +150,7 @@ class BusinessBattleModalClass extends PIXI.Container {
     const enc = getAreaCrownEncounter(areaId, area.name, (curTier + 1) as 1 | 2 | 3);
     return this._runEncounter(enc, '✦ 收下商圈冠名权', () => {
       const res = GameState.winAreaCrown(areaId);
-      if (!res) return '✦ 商战大捷！';
+      if (!res) return '✦ 商战完胜！';
       return `✦ 夺得「${area.name}」${res.newTier}阶冠名！+¥${formatMoney(res.cash)} · 玫瑰+${res.roses}`;
     });
   }
@@ -107,9 +165,13 @@ class BusinessBattleModalClass extends PIXI.Container {
     OverlayManager.bringToFront();
     AudioManager.play('ui_open');
 
+    gameTexture(BATTLE_ASSETS.stageBg);
+    gameTexture(BATTLE_ASSETS.vsBadge);
+    gameTexture(rivalPortraitFor(enc));
+
     const W = Game.logicWidth;
     const H = Game.logicHeight;
-    this._dim.clear().beginFill(0x33271D, 0.56).drawRect(0, 0, W, H).endFill();
+    this._dim.clear().beginFill(0x2E2018, 0.58).drawRect(0, 0, W, H).endFill();
 
     let roundIdx = 0;
     let rivalHp = 100;
@@ -118,25 +180,29 @@ class BusinessBattleModalClass extends PIXI.Container {
     let animating = false;
     let battleWon = false;
     let rewardBannerStr = '';
-    let lastClashMsg = '看破对手盘外招属性，打出【克制底牌】触发双倍破防！';
-    let lastClashHighlight = false;
+
+    let rivalWrapRef: PIXI.Container | null = null;
+    let fxOverlayRef: PIXI.Container | null = null;
 
     const render = (): void => {
       for (const c of this._card.removeChildren()) c.destroy({ children: true });
+      rivalWrapRef = null;
+      fxOverlayRef = null;
 
       const cw = 692;
-      const chH = 958;
+      const chH = 918;
       this._card.position.set(W / 2, H / 2 + 10);
 
+      // 1. 统一回归整套游戏的暖白瓷鎏金高定外壳（视觉温和高级，绝不抢戏）
       const panel = makeOrnatePanel(cw, chH);
       panel.position.set(-cw / 2, -chH / 2);
       const ribbon = makeRibbonHeader(enc.title, 540);
       ribbon.position.set(0, -chH / 2 + 12);
       this._card.addChild(panel, ribbon);
 
-      // 右上角暂退关闭圆钮
+      // 右上角圆润白瓷鎏金关闭钮
       const closeBtn = new PIXI.Container();
-      closeBtn.position.set(cw / 2 - 42, -chH / 2 + 40);
+      closeBtn.position.set(cw / 2 - 40, -chH / 2 + 40);
       const closeBg = drawCreamCard(new PIXI.Graphics(), -22, -22, 44, 44, 22, {
         fill: 0xFFFDF8, borderColor: 0xDFB870,
       });
@@ -152,167 +218,218 @@ class BusinessBattleModalClass extends PIXI.Container {
       });
       this._card.addChild(closeBtn);
 
-      // 1. 「苏晚 VS 商战对手」双阵营交锋头卡 + 对手嚣张气焰条
-      const topY = -chH / 2 + 92;
-      const rivalBox = makeCouturePlaque(cw - 64, 152, false, false);
-      rivalBox.position.set(-cw / 2 + 32, topY);
-      this._card.addChild(rivalBox);
+      // 2. 全幅电影分屏对峙舞台（636 × 316）—— 全屏视觉 C 位核心
+      const stageW = cw - 56;
+      const stageH = 316;
+      const stageX = -stageW / 2;
+      const stageY = -chH / 2 + 88;
 
-      const suwanAvatarBg = new PIXI.Graphics()
-        .lineStyle(2.2, COLORS.rose)
-        .beginFill(0xFFF6E8)
-        .drawRoundedRect(-cw / 2 + 48, topY + 14, 92, 124, 16)
+      const stageMask = new PIXI.Graphics()
+        .beginFill(0xFFFFFF)
+        .drawRoundedRect(stageX, stageY, stageW, stageH, 22)
         .endFill();
+      const stageWrap = new PIXI.Container();
+      stageWrap.mask = stageMask;
+
+      const bgSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      const applyBg = (): void => {
+        if (bgSp.destroyed) return;
+        const tex = gameTexture(BATTLE_ASSETS.stageBg);
+        if (!isTextureReady(tex)) return;
+        bgSp.texture = tex;
+        const fit = fitCover(tex.width, tex.height, stageW, stageH);
+        applyFit(bgSp, fit);
+        bgSp.x += stageX;
+        bgSp.y += stageY;
+      };
+      if (isTextureReady(gameTexture(BATTLE_ASSETS.stageBg))) applyBg();
+      else whenTextureReady(BATTLE_ASSETS.stageBg, applyBg);
+      stageWrap.addChild(bgSp);
+
+      // 左侧：苏晚全清原画半身特写
       const suwanFig = new PIXI.Sprite();
-      suwanFig.anchor.set(0.5, 0.05);
-      suwanFig.position.set(-cw / 2 + 94, topY + 16);
-      const figMask = new PIXI.Graphics().beginFill(0xFFFFFF).drawRoundedRect(-cw / 2 + 48, topY + 14, 92, 124, 16).endFill();
-      suwanFig.mask = figMask;
-      showFigure(suwanFig, outfitFigurePath(GameState.save.outfit), 180, 340, undefined, 'height');
-      const swNameBg = new PIXI.Graphics()
-        .beginFill(COLORS.rose, 0.95)
-        .drawRoundedRect(-cw / 2 + 54, topY + 112, 80, 22, 11)
-        .endFill();
-      const swNameTxt = makeText('我方·苏晚', 12, 0xFFFFFF, true);
-      swNameTxt.anchor.set(0.5);
-      swNameTxt.position.set(-cw / 2 + 94, topY + 123);
-      this._card.addChild(suwanAvatarBg, figMask, suwanFig, swNameBg, swNameTxt);
+      suwanFig.anchor.set(0.5, 0.04);
+      suwanFig.position.set(stageX + stageW * 0.24, stageY + 6);
+      showFigure(suwanFig, outfitFigurePath(GameState.save.outfit), 330, 660, undefined, 'height');
+      stageWrap.addChild(suwanFig);
 
-      // 中间鎏金 VS 对决徽章
-      const vsX = -cw / 2 + 168;
-      const vsY = topY + 76;
-      const vsCircle = new PIXI.Graphics()
-        .lineStyle(2.2, 0xFFF7E0, 1)
-        .beginFill(0xC64435, 1)
-        .drawCircle(vsX, vsY, 22)
+      // 右侧：韩漫反派肖像（受击震动容器）
+      const rivalWrap = new PIXI.Container();
+      rivalWrap.position.set(stageX + stageW * 0.77, stageY + 132);
+      rivalWrapRef = rivalWrap;
+
+      const rivalPortSize = 226;
+      const rMask = new PIXI.Graphics()
+        .beginFill(0xFFFFFF)
+        .drawRoundedRect(-rivalPortSize / 2, -rivalPortSize / 2, rivalPortSize, rivalPortSize, 20)
         .endFill();
-      const vsTxt = makeDisplayText('VS', 17, 0xFFE694, 0x6B1A12, 3.0);
+      const rivalSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      const rivalPath = rivalPortraitFor(enc);
+      const applyRival = (): void => {
+        if (rivalSp.destroyed) return;
+        const tex = gameTexture(rivalPath);
+        if (!isTextureReady(tex)) return;
+        rivalSp.texture = tex;
+        const sc = Math.max(rivalPortSize / tex.width, rivalPortSize / tex.height);
+        rivalSp.scale.set(sc);
+        rivalSp.anchor.set(0.5);
+        rivalSp.position.set(0, 0);
+      };
+      if (isTextureReady(gameTexture(rivalPath))) applyRival();
+      else whenTextureReady(rivalPath, applyRival);
+      rivalSp.mask = rMask;
+      if (battleWon) rivalSp.alpha = 0.42;
+
+      const rBorder = new PIXI.Graphics()
+        .lineStyle(2.8, battleWon ? 0x9C9289 : 0xF5756B, 0.95)
+        .drawRoundedRect(-rivalPortSize / 2, -rivalPortSize / 2, rivalPortSize, rivalPortSize, 20);
+      rivalWrap.addChild(rMask, rivalSp, rBorder);
+      stageWrap.addChild(rivalWrap);
+
+      // 舞台底部深暖渐隐衬条
+      const stageShade = new PIXI.Graphics()
+        .beginFill(0x21131C, 0.72)
+        .drawRect(stageX, stageY + stageH - 70, stageW, 70)
+        .endFill();
+      stageWrap.addChild(stageShade);
+
+      // 左名牌：苏晚
+      const swTag = createNineSlice2x(
+        { path: UI_SLICES.v16PillIvoryGold, pad2x: 0, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+        136, 34, true,
+      );
+      swTag.position.set(stageX + 90, stageY + stageH - 35);
+      const swTxt = makeText('苏晚', 19, 0x52280B, true);
+      swTxt.anchor.set(0.5);
+      swTxt.position.set(stageX + 90, stageY + stageH - 35);
+      stageWrap.addChild(swTag, swTxt);
+
+      // 右侧名牌 + 嚣张气焰血条
+      const hpX = stageX + stageW * 0.47;
+      const hpW = stageW * 0.50;
+      const rNameTxt = makeDisplayText(`${enc.rivalName} · ${enc.rivalTitle}`, 17, 0xFFE5D2, 0x260A14, 2.8);
+      rNameTxt.anchor.set(0, 0.5);
+      rNameTxt.position.set(hpX, stageY + stageH - 51);
+      if (rNameTxt.width > hpW) rNameTxt.scale.set(hpW / rNameTxt.width);
+      stageWrap.addChild(rNameTxt);
+
+      const hpTrack = new PIXI.Graphics()
+        .lineStyle(1.6, 0xF5CBA7, 0.88)
+        .beginFill(0x36141E, 0.92)
+        .drawRoundedRect(hpX, stageY + stageH - 33, hpW, 23, 11.5)
+        .endFill();
+      const fillW = Math.max(0, Math.round((hpW - 4) * (rivalHp / 100)));
+      const hpFill = new PIXI.Graphics();
+      if (fillW > 2) {
+        hpFill
+          .beginFill(rivalHp > 35 ? 0xE2524C : 0xF09336, 1)
+          .drawRoundedRect(hpX + 2, stageY + stageH - 31, fillW, 19, 9.5)
+          .endFill()
+          .beginFill(0xFFFFFF, 0.28)
+          .drawRoundedRect(hpX + 6, stageY + stageH - 29, Math.max(0, fillW - 8), 6, 3)
+          .endFill();
+      }
+      const hpVal = makeDisplayText(`嚣张气焰 ${rivalHp}%`, 15, 0xFFFFFF, 0x4A0C14, 2.8);
+      hpVal.anchor.set(0.5);
+      hpVal.position.set(hpX + hpW / 2, stageY + stageH - 21.5);
+      stageWrap.addChild(hpTrack, hpFill, hpVal);
+
+      // 中央飞翼 VS 徽章 + 回合签
+      const vsCrest = makeStickerSprite(BATTLE_ASSETS.vsBadge, 102, 102, true);
+      vsCrest.position.set(0, stageY + 118);
+      const vsTxt = makeDisplayText('VS', 25, 0xFFF9D6, 0x6E1212, 4.8);
       vsTxt.anchor.set(0.5);
-      vsTxt.position.set(vsX, vsY);
-      this._card.addChild(vsCircle, vsTxt);
+      vsTxt.position.set(0, stageY + 118);
+      stageWrap.addChild(vsCrest, vsTxt);
 
-      // 右侧对手阵营信息与气焰血条
-      const rLeft = -cw / 2 + 204;
-      const rWidth = cw / 2 - 48 - rLeft;
+      if (!battleWon && roundIdx < 3) {
+        const rdPill = new PIXI.Graphics()
+          .lineStyle(1.5, 0xF3D082, 0.96)
+          .beginFill(0x3B2014, 0.90)
+          .drawRoundedRect(-54, stageY + 176, 108, 27, 13.5)
+          .endFill();
+        const rdTxt = makeDisplayText(`第 ${roundIdx + 1}/3 回合`, 15, 0xFFF2C2, 0x261006, 2.4);
+        rdTxt.anchor.set(0.5);
+        rdTxt.position.set(0, stageY + 189.5);
+        stageWrap.addChild(rdPill, rdTxt);
+      }
 
-      const rTag = new PIXI.Graphics()
-        .beginFill(0x3D231A, 0.9)
-        .drawRoundedRect(rLeft, topY + 16, 54, 24, 12)
-        .endFill();
-      const rTagTxt = makeText('对手', 13, 0xFFE0B2, true);
-      rTagTxt.anchor.set(0.5);
-      rTagTxt.position.set(rLeft + 27, topY + 28);
-      this._card.addChild(rTag, rTagTxt);
+      const stageBorder = new PIXI.Graphics()
+        .lineStyle(2.4, 0xDFB870, 0.98)
+        .drawRoundedRect(stageX, stageY, stageW, stageH, 22);
 
-      const rTitle = makeText(`${enc.rivalName} · ${enc.rivalTitle}`, 21, COLORS.ink, true);
-      rTitle.position.set(rLeft + 62, topY + 14);
-      if (rTitle.width > rWidth - 64) rTitle.scale.set((rWidth - 64) / rTitle.width);
-      this._card.addChild(rTitle);
+      const fxOverlay = new PIXI.Container();
+      fxOverlayRef = fxOverlay;
+      this._card.addChild(stageMask, stageWrap, stageBorder, fxOverlay);
 
-      const rConflict = makeText(enc.conflict, 16, COLORS.inkSoft);
-      rConflict.style.wordWrap = true;
-      rConflict.style.wordWrapWidth = rWidth;
-      rConflict.style.breakWords = true;
-      rConflict.style.lineHeight = 22;
-      rConflict.position.set(rLeft, topY + 48);
-      this._card.addChild(rConflict);
-
-      const hpBar = new ProgressBar(rWidth, 24, 0xE05A4E, 0xEAD9C3, 0.95);
-      hpBar.progress = Math.max(0, rivalHp / 100);
-      hpBar.position.set(rLeft, topY + 106);
-      const hpLabel = makeDisplayText(`对手嚣张气焰 ${rivalHp}%`, 15, 0xFFFFFF, 0x7A2B22, 3.2);
-      hpLabel.anchor.set(0.5);
-      hpLabel.position.set(rLeft + rWidth / 2, topY + 118);
-      this._card.addChild(hpBar, hpLabel);
-
-      // 2. 战局胜利结算态 / 惜败加码态 / 回合交锋态
+      // 3. 胜利 / 惜败 / 回合对决下半区
+      const belowStageY = stageY + stageH + 14;
       if (battleWon) {
-        this._renderVictoryView(cw, chH, topY + 174, enc, rewardBannerStr, finishBtnLabel);
+        this._renderVictoryView(cw, chH, belowStageY, enc, rewardBannerStr, finishBtnLabel);
         return;
       }
 
       if (roundIdx >= 3 && rivalHp > 0) {
-        this._renderRetryView(cw, chH, topY + 174, rivalHp, () => {
+        this._renderRetryView(cw, chH, belowStageY, rivalHp, () => {
           roundIdx = 0;
           rivalHp = 100;
           auraCount = 0;
-          lastClashMsg = '已重整谈判节奏，认准绿色【克制】标签出牌必破防！';
           render();
         }, () => {
           const boostCost = Math.max(200, Math.floor(GameState.save.money * 0.08));
-          if (GameState.save.money >= boostCost) {
-            GameState.save.money -= boostCost;
-          }
+          if (GameState.save.money >= boostCost) GameState.save.money -= boostCost;
           moraleBoost = true;
           roundIdx = 0;
           rivalHp = 100;
           auraCount = 1;
           AudioManager.play('upgrade');
-          lastClashMsg = '✦ 公关经费加码就位！全系底牌威力 +55%！';
-          lastClashHighlight = true;
+          ToastManager.show('✦ 公关预算加码就位 · 全底牌威力 +55%！', 'success');
           render();
         });
         return;
       }
 
-      // 3. 当前回合对手盘外招意图卡
+      // 4. 单句反派挑衅台词气泡（清爽象牙金条，彻底砍掉冗余长段文字）
       const curMove = enc.moves[Math.min(2, roundIdx)];
       const suitInfo = SUIT_META[curMove.suit];
-      const counterSuit = counterSuitFor(curMove.suit);
-      const counterMeta = SUIT_META[counterSuit];
 
-      const intentY = topY + 168;
-      const intentH = 152;
-      const intentBg = drawCreamCard(new PIXI.Graphics(), -cw / 2 + 32, intentY, cw - 64, intentH, 22, {
-        fill: suitInfo.softBg,
-        borderColor: suitInfo.color,
-        borderWidth: 2.2,
-      });
-      this._card.addChild(intentBg);
+      const quoteH = 68;
+      const quoteSkin = createNineSlice2x(
+        { path: UI_SLICES.v16PillIvoryGold, pad2x: 0, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+        stageW, quoteH, true,
+      );
+      quoteSkin.position.set(0, belowStageY + quoteH / 2);
 
-      const roundPill = new PIXI.Graphics()
+      const moveIcon = makeStickerSprite(BATTLE_ASSETS.suitIcons[curMove.suit], 46, 46, true);
+      moveIcon.position.set(stageX + 46, belowStageY + quoteH / 2);
+
+      const suitChip = new PIXI.Graphics()
         .beginFill(suitInfo.color, 1)
-        .drawRoundedRect(-cw / 2 + 50, intentY + 14, 232, 34, 17)
+        .drawRoundedRect(stageX + 76, belowStageY + quoteH / 2 - 14, 70, 28, 14)
         .endFill();
-      const roundTxt = makeText(`第 ${roundIdx + 1}/3 回合 · 【${suitInfo.short}招】${curMove.title}`, 17, 0xFFFFFF, true);
-      roundTxt.anchor.set(0, 0.5);
-      roundTxt.position.set(-cw / 2 + 64, intentY + 31);
-      const actualPillW = Math.min(cw - 104, roundTxt.width + 32);
-      roundPill.clear().beginFill(suitInfo.color, 1).drawRoundedRect(-cw / 2 + 50, intentY + 14, actualPillW, 34, 17).endFill();
-      this._card.addChild(roundPill, roundTxt);
+      const suitChipTxt = makeText(`${suitInfo.short}招`, 16, 0xFFFFFF, true);
+      suitChipTxt.anchor.set(0.5);
+      suitChipTxt.position.set(stageX + 111, belowStageY + quoteH / 2);
 
-      const tauntTxt = makeText(curMove.taunt, 20, COLORS.ink, true);
+      const tauntTxt = makeText(curMove.taunt, 19, COLORS.ink, true);
       tauntTxt.style.wordWrap = true;
-      tauntTxt.style.wordWrapWidth = cw - 104;
+      tauntTxt.style.wordWrapWidth = stageW - 178;
       tauntTxt.style.breakWords = true;
-      tauntTxt.position.set(-cw / 2 + 52, intentY + 58);
-      this._card.addChild(tauntTxt);
+      tauntTxt.style.lineHeight = 24;
+      tauntTxt.anchor.set(0, 0.5);
+      tauntTxt.position.set(stageX + 158, belowStageY + quoteH / 2);
+      this._card.addChild(quoteSkin, moveIcon, suitChip, suitChipTxt, tauntTxt);
 
-      const tipTxt = makeText(`✦ 破招克制：打出【${counterMeta.name}】底牌可造成双倍破防打脸！`, 17, counterMeta.color, true);
-      tipTxt.position.set(-cw / 2 + 52, intentY + 114);
-      this._card.addChild(tipTxt);
-
-      // 4. 战况播报条 & 女王掀桌绝杀槽
-      const midY = intentY + intentH + 14;
-      const msgBanner = drawCreamCard(new PIXI.Graphics(), -cw / 2 + 32, midY, cw - 64, 54, 16, {
-        fill: lastClashHighlight ? 0xFFF2DC : 0xFFFDF8,
-        borderColor: lastClashHighlight ? COLORS.gold : COLORS.borderSoft,
-      });
-      const msgTxt = makeText(lastClashMsg, 18, lastClashHighlight ? COLORS.roseDeep : COLORS.ink, true);
-      msgTxt.anchor.set(0.5);
-      msgTxt.position.set(0, midY + 27);
-      if (msgTxt.width > cw - 92) msgTxt.scale.set((cw - 92) / msgTxt.width);
-      this._card.addChild(msgBanner, msgTxt);
-
-      // 若已攒够 2 点女王气场，点亮一键掀桌绝杀按钮
-      let cardsTopY = midY + 72;
+      // 5. 清爽暖金女王绝杀槽（满 2 星亮起流光金一键掀桌按钮）
+      const auraY = belowStageY + quoteH + 14;
+      let cardsTopY = auraY + 46;
       if (auraCount >= 2) {
-        const ultBtn = new Button({
-          width: cw - 120,
+        const ultBtn = makePaintedBtn({
+          width: stageW - 60,
           height: 56,
-          variant: 'gold',
+          label: '✦ 女王气场满 · 一键掀桌绝杀！',
+          gold: true,
           fontSize: 22,
-          label: '✦ 女王气场已满 · 一键掀桌绝杀清场！',
           onTap: () => {
             if (animating) return;
             animating = true;
@@ -326,28 +443,42 @@ class BusinessBattleModalClass extends PIXI.Container {
             render();
           },
         });
-        ultBtn.position.set(0, midY + 94);
+        ultBtn.position.set(0, auraY + 28);
         this._card.addChild(ultBtn);
-        cardsTopY = midY + 134;
+        cardsTopY = auraY + 72;
       } else {
-        const auraHint = makeText(
-          `女王气场：${'★'.repeat(auraCount)}${'☆'.repeat(2 - auraCount)}（克制破防满 2 次可提前掀桌绝杀）`,
-          16,
-          COLORS.goldDeep,
-          true,
-        );
-        auraHint.anchor.set(0.5, 0);
-        auraHint.position.set(0, midY + 62);
-        this._card.addChild(auraHint);
-        cardsTopY = midY + 94;
+        const auraRow = new PIXI.Container();
+        auraRow.position.set(0, auraY + 16);
+        const aLbl = makeText('女王绝杀槽', 17, COLORS.goldDeep, true);
+        aLbl.anchor.set(1, 0.5);
+        aLbl.position.set(-46, 0);
+        auraRow.addChild(aLbl);
+        for (let i = 0; i < 2; i++) {
+          const lit = i < auraCount;
+          const orb = new PIXI.Graphics()
+            .lineStyle(1.8, lit ? 0xD48A18 : 0xDFC398, 1)
+            .beginFill(lit ? 0xFFB800 : 0xF5EAD8, 1)
+            .drawCircle(-18 + i * 36, 0, 12.5)
+            .endFill();
+          const st = makeText(lit ? '★' : '☆', 16, lit ? 0xFFFFFF : 0xB89B74, true);
+          st.anchor.set(0.5);
+          st.position.set(-18 + i * 36, -1);
+          auraRow.addChild(orb, st);
+        }
+        const aHint = makeText('克制出牌 +1', 15, COLORS.inkSoft, true);
+        aHint.anchor.set(0, 0.5);
+        aHint.position.set(40, 0);
+        auraRow.addChild(aHint);
+        this._card.addChild(auraRow);
+        cardsTopY = auraY + 46;
       }
 
-      // 5. 底部横排 3 张玩家商战王牌
+      // 6. 底部 3 张清爽轻奢丝缎底牌（完全融入整套游戏暖白瓷鎏金风，绝不复杂抢镜）
       TutorialManager.registerTarget('battle.counter_card', null);
       const hand = buildBattleHand(GameState.save, enc, moraleBoost);
       const cardGap = 14;
-      const cardW = Math.floor((cw - 64 - cardGap * 2) / 3);
-      const cardH = Math.min(318, chH / 2 - cardsTopY - 26);
+      const cardW = Math.floor((stageW - cardGap * 2) / 3);
+      const cardH = Math.min(312, chH / 2 - cardsTopY - 26);
 
       hand.forEach((card, idx) => {
         const isCounterCard = evaluateSuitRelation(card.suit, curMove.suit) === 'counter';
@@ -356,10 +487,9 @@ class BusinessBattleModalClass extends PIXI.Container {
           animating = true;
           TutorialManager.notifyBattleCardPlayed();
           const res = resolveCardClash(card, curMove, enc.recommendedPower);
-          rivalHp = Math.max(0, rivalHp - res.damagePct);
-          lastClashMsg = res.label;
-          lastClashHighlight = res.relation === 'counter';
-          if (res.relation === 'counter') {
+          const isCrit = res.relation === 'counter';
+
+          if (isCrit) {
             auraCount = Math.min(2, auraCount + 1);
             Platform.vibrateShort('medium');
             AudioManager.play('level_up');
@@ -368,6 +498,36 @@ class BusinessBattleModalClass extends PIXI.Container {
             AudioManager.play('coin_tap');
           }
 
+          TweenManager.to({ target: node, props: { y: node.y - 22 }, duration: 0.14, ease: Ease.easeOutQuad });
+          if (rivalWrapRef) {
+            const origX = rivalWrapRef.x;
+            TweenManager.to({
+              target: rivalWrapRef,
+              props: { x: origX + 12 },
+              duration: 0.06,
+              onComplete: () => {
+                if (!rivalWrapRef || rivalWrapRef.destroyed) return;
+                TweenManager.to({ target: rivalWrapRef, props: { x: origX - 10 }, duration: 0.06 });
+              },
+            });
+          }
+          if (fxOverlayRef) {
+            const pop = makeDisplayText(
+              isCrit ? `✦ 破防暴击 -${res.damagePct}%!` : `交锋 -${res.damagePct}%`,
+              isCrit ? 32 : 24,
+              isCrit ? 0xFFF275 : 0xFFFFFF,
+              isCrit ? 0x8F1010 : 0x3D1F0D,
+              4.8,
+            );
+            pop.anchor.set(0.5);
+            pop.position.set(stageX + stageW * 0.76, stageY + 128);
+            pop.scale.set(0.5);
+            fxOverlayRef.addChild(pop);
+            TweenManager.to({ target: pop.scale, props: { x: 1.06, y: 1.06 }, duration: 0.18, ease: Ease.easeOutBack });
+            TweenManager.to({ target: pop, props: { y: pop.y - 40, alpha: 0 }, duration: 0.36 });
+          }
+
+          rivalHp = Math.max(0, rivalHp - res.damagePct);
           roundIdx += 1;
           if (rivalHp <= 0) {
             battleWon = true;
@@ -375,10 +535,13 @@ class BusinessBattleModalClass extends PIXI.Container {
             AudioManager.play('chapter_unlock');
             ToastManager.show(rewardBannerStr, 'success');
           }
-          animating = false;
-          render();
+
+          setTimeout(() => {
+            animating = false;
+            if (this.visible) render();
+          }, 340);
         });
-        const cx = -cw / 2 + 32 + idx * (cardW + cardGap) + cardW / 2;
+        const cx = stageX + idx * (cardW + cardGap) + cardW / 2;
         node.position.set(cx, cardsTopY + cardH / 2);
         this._card.addChild(node);
         if (isCounterCard) {
@@ -397,6 +560,7 @@ class BusinessBattleModalClass extends PIXI.Container {
     return new Promise((resolve) => { this._resolve = resolve; });
   }
 
+  /** 清爽现代轻奢丝缎底牌（克制卡柔光高亮+流光金破防钮，非克制卡温润雅致绝不抢戏） */
   private _buildHandCard(
     card: PlayerBattleCard,
     enemySuit: BattleSuit,
@@ -411,72 +575,82 @@ class BusinessBattleModalClass extends PIXI.Container {
     const isCounter = rel === 'counter';
     const preview = resolveCardClash(card, { suit: enemySuit, title: '', taunt: '' }, recPower);
 
+    // 仅克制底牌叠加一层极柔和的暖粉金光晕，视觉焦点一眼锁定
     if (isCounter) {
       const glow = new PIXI.Graphics()
-        .beginFill(0xFFE1C8, 0.55)
-        .drawRoundedRect(-w / 2 - 5, -h / 2 - 5, w + 10, h + 10, 26)
+        .beginFill(0xFFD99E, 0.42)
+        .drawRoundedRect(-w / 2 - 6, -h / 2 - 6, w + 12, h + 12, 24)
         .endFill();
       wrap.addChild(glow);
     }
 
-    const bg = drawCreamCard(new PIXI.Graphics(), -w / 2, -h / 2, w, h, 22, {
-      fill: isCounter ? 0xFFF7EA : 0xFFFDF9,
-      borderColor: isCounter ? COLORS.rose : meta.color,
-      borderWidth: isCounter ? 3.2 : 1.8,
-    });
-    wrap.addChild(bg);
+    // 与全游戏一脉相承的暖白瓷双金线高定丝缎底卡（干净通透，彻底告别繁复花纹抢镜）
+    const plaque = makeCouturePlaque(w, h, isCounter, true);
+    wrap.addChild(plaque);
 
-    // 顶部属性条
-    const suitPill = new PIXI.Graphics()
-      .beginFill(meta.color, 1)
-      .drawRoundedRect(-w / 2 + 12, -h / 2 + 14, w - 24, 32, 16)
-      .endFill();
-    const suitTxt = makeText(meta.name, 16, 0xFFFFFF, true);
-    suitTxt.anchor.set(0.5);
-    suitTxt.position.set(0, -h / 2 + 30);
-    wrap.addChild(suitPill, suitTxt);
-
-    // 醒目克制双倍破防顶章
+    // 克制 2× 顶部雅致翡翠小签
     if (isCounter) {
       const badge = new PIXI.Graphics()
-        .lineStyle(2.2, 0xFFFDF8)
+        .lineStyle(2.0, 0xFFFDF8, 1)
         .beginFill(COLORS.mint, 1)
-        .drawRoundedRect(-64, -h / 2 - 16, 128, 28, 14)
+        .drawRoundedRect(-54, -h / 2 - 14, 108, 26, 13)
         .endFill();
-      const bTxt = makeText('✦ 克制 2.0x', 15, 0xFFFFFF, true);
+      const bTxt = makeText('✦ 2× 克制', 14, 0xFFFFFF, true);
       bTxt.anchor.set(0.5);
-      bTxt.position.set(0, -h / 2 - 2);
+      bTxt.position.set(0, -h / 2 - 1);
       wrap.addChild(badge, bTxt);
     }
 
-    const ico = makeStickerSprite(SHOP_ICONS[card.shopIconId], 64, 64, true);
-    ico.position.set(0, -h / 2 + 86);
+    // 柔和系别色标（克制小胶囊，清爽现代）
+    const suitChip = new PIXI.Graphics()
+      .beginFill(meta.softBg, 1)
+      .lineStyle(1.2, meta.color, 0.55)
+      .drawRoundedRect(-56, -h / 2 + 20, 112, 26, 13)
+      .endFill();
+    const suitTxt = makeText(meta.name, 14, meta.color, true);
+    suitTxt.anchor.set(0.5);
+    suitTxt.position.set(0, -h / 2 + 33);
+    wrap.addChild(suitChip, suitTxt);
+
+    // 高光 3D 系别图标
+    const ico = makeStickerSprite(BATTLE_ASSETS.suitIcons[card.suit], 72, 72, true);
+    ico.position.set(0, -h / 2 + 94);
     wrap.addChild(ico);
 
-    const title = makeText(card.title, 19, COLORS.ink, true);
+    // 精炼底牌名
+    const title = makeText(card.title, 18, COLORS.ink, true);
     title.style.align = 'center';
     title.style.wordWrap = true;
-    title.style.wordWrapWidth = w - 20;
+    title.style.wordWrapWidth = w - 26;
     title.style.breakWords = true;
-    title.style.lineHeight = 25;
+    title.style.lineHeight = 23;
     title.anchor.set(0.5, 0);
-    title.position.set(0, -h / 2 + 124);
+    title.position.set(0, -h / 2 + 138);
     wrap.addChild(title);
 
+    // 气焰削减数字
     const dmgCol = isCounter ? COLORS.mint : rel === 'weak' ? COLORS.inkMuted : COLORS.goldDeep;
     const dmgTxt = makeNumText(`气焰 -${preview.damagePct}%`, 20, dmgCol);
     dmgTxt.anchor.set(0.5);
-    dmgTxt.position.set(0, h / 2 - 66);
+    dmgTxt.position.set(0, h / 2 - 74);
     wrap.addChild(dmgTxt);
 
-    const playPill = new PIXI.Graphics()
-      .beginFill(isCounter ? COLORS.rose : 0xE8B866, 1)
-      .drawRoundedRect(-w / 2 + 14, h / 2 - 44, w - 28, 34, 17)
-      .endFill();
-    const playTxt = makeText(isCounter ? '亮牌破防!' : '出牌交锋', 17, isCounter ? 0xFFFFFF : COLORS.ink, true);
+    // 底部彩绘操作按钮：克制卡用皇家金「亮牌破防!」，常规卡用雅致象牙金「出牌交锋」
+    const playW = w - 28;
+    const playH = 40;
+    const playSkin = createNineSlice2x(
+      isCounter
+        ? { path: UI_SLICES.v16BtnCtaGold, pad2x: 0, left2x: 56, top2x: 36, right2x: 56, bottom2x: 36 }
+        : { path: UI_SLICES.v16PillIvoryGold, pad2x: 0, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+      playW, playH, true,
+    );
+    playSkin.position.set(0, h / 2 - 34);
+    const playTxt = isCounter
+      ? makeDisplayText('亮牌破防!', 17, 0xFFFFFF, 0x6B2E00, 3.2)
+      : makeText('出牌交锋', 16, 0x5B3516, true);
     playTxt.anchor.set(0.5);
-    playTxt.position.set(0, h / 2 - 27);
-    wrap.addChild(playPill, playTxt);
+    playTxt.position.set(0, h / 2 - 35);
+    wrap.addChild(playSkin, playTxt);
 
     wrap.hitArea = new PIXI.Rectangle(-w / 2, -h / 2, w, h);
     wrap.eventMode = 'static';
@@ -497,47 +671,49 @@ class BusinessBattleModalClass extends PIXI.Container {
     rewardStr: string,
     finishBtnLabel: string,
   ): void {
-    const box = makeCouturePlaque(cw - 64, 360, true, false);
-    box.position.set(-cw / 2 + 32, startY + 12);
-    this._card.addChild(box);
+    const boxW = cw - 56;
+    const boxH = 310;
+    const plaque = makeCouturePlaque(boxW, boxH, true, false);
+    plaque.position.set(-boxW / 2, startY + 6);
+    this._card.addChild(plaque);
 
-    const stamp = new PIXI.Container();
-    stamp.addChild(makeRibbonBanner(440, 64, true));
-    const roseIco = makeStickerSprite(ICONS.trophy, 38, 38, true);
-    roseIco.position.set(-184, 0);
-    const stampTxt = makeText('商战完胜 · 气焰彻底击碎！', 23, COLORS.roseDeep, true);
+    const stampBg = createNineSlice2x(
+      { path: UI_SLICES.v16PillIvoryGold, pad2x: 0, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+      420, 52, true,
+    );
+    stampBg.position.set(0, startY + 54);
+    const trophy = makeStickerSprite(ICONS.trophy, 38, 38, true);
+    trophy.position.set(-158, startY + 54);
+    const stampTxt = makeText('商战完胜 · 气焰彻底粉碎！', 22, COLORS.roseDeep, true);
     stampTxt.anchor.set(0.5);
-    stampTxt.position.set(14, 0);
-    stamp.addChild(roseIco, stampTxt);
-    stamp.position.set(0, startY + 74);
-    stamp.rotation = -0.03;
-    this._card.addChild(stamp);
+    stampTxt.position.set(14, startY + 54);
+    this._card.addChild(stampBg, trophy, stampTxt);
 
-    const quote = makeText(`“${enc.slapQuote}”`, 25, COLORS.ink, true);
+    const quote = makeText(`“${enc.slapQuote}”`, 23, COLORS.ink, true);
     quote.style.align = 'center';
     quote.style.wordWrap = true;
-    quote.style.wordWrapWidth = cw - 120;
+    quote.style.wordWrapWidth = boxW - 64;
     quote.style.breakWords = true;
-    quote.style.lineHeight = 38;
+    quote.style.lineHeight = 34;
     quote.anchor.set(0.5, 0);
-    quote.position.set(0, startY + 138);
+    quote.position.set(0, startY + 108);
     this._card.addChild(quote);
 
     const rewTxt = makeText(rewardStr, 20, COLORS.goldDeep, true);
     rewTxt.anchor.set(0.5);
-    rewTxt.position.set(0, startY + 296);
-    if (rewTxt.width > cw - 96) rewTxt.scale.set((cw - 96) / rewTxt.width);
+    rewTxt.position.set(0, startY + 258);
+    if (rewTxt.width > boxW - 60) rewTxt.scale.set((boxW - 60) / rewTxt.width);
     this._card.addChild(rewTxt);
 
-    const nextBtn = new Button({
+    const nextBtn = makePaintedBtn({
       width: 440,
-      height: 82,
-      variant: 'rose',
-      fontSize: 26,
+      height: 78,
       label: finishBtnLabel,
+      gold: true,
+      fontSize: 24,
       onTap: () => this._closeCurrent(true),
     });
-    nextBtn.position.set(0, chH / 2 - 74);
+    nextBtn.position.set(0, chH / 2 - 66);
     this._card.addChild(nextBtn);
   }
 
@@ -549,55 +725,44 @@ class BusinessBattleModalClass extends PIXI.Container {
     onFreeRetry: () => void,
     onBoostRetry: () => void,
   ): void {
-    const box = makeCouturePlaque(cw - 64, 300, false, false);
-    box.position.set(-cw / 2 + 32, startY + 24);
-    this._card.addChild(box);
-
-    const head = makeText(`对手尚余 ${leftHp}% 残余气焰！`, 26, COLORS.roseDeep, true);
+    const boxW = cw - 56;
+    const plaque = makeCouturePlaque(boxW, 186, false, false);
+    plaque.position.set(-boxW / 2, startY + 12);
+    const head = makeText(`对手尚余 ${leftHp}% 残余气焰！`, 25, COLORS.roseDeep, true);
     head.anchor.set(0.5);
-    head.position.set(0, startY + 88);
-    this._card.addChild(head);
-
-    const tip = makeText(
-      '小贴士：每回合认准对手招式，挑选带绿色【✦ 克制】角标的手牌出击，两回合即可双倍破防拿下！也可投入少量公关预算直接强化全系手牌。',
-      20,
-      COLORS.inkSoft,
-    );
-    tip.style.align = 'center';
-    tip.style.wordWrap = true;
-    tip.style.wordWrapWidth = cw - 120;
-    tip.style.breakWords = true;
-    tip.style.lineHeight = 32;
-    tip.anchor.set(0.5, 0);
-    tip.position.set(0, startY + 134);
-    this._card.addChild(tip);
+    head.position.set(0, startY + 72);
+    const tip = makeText('认准带【✦ 2× 克制】绿标的底牌出击，两回合即可破防完胜！', 18, COLORS.inkSoft, true);
+    tip.anchor.set(0.5);
+    tip.position.set(0, startY + 132);
+    if (tip.width > boxW - 44) tip.scale.set((boxW - 44) / tip.width);
+    this._card.addChild(plaque, head, tip);
 
     const boostCost = Math.max(200, Math.floor(GameState.save.money * 0.08));
-    const boostBtn = new Button({
-      width: cw - 110,
-      height: 78,
-      variant: 'rose',
-      fontSize: 23,
-      label: '✦ 公关加码再战（全手牌威力 +55%）',
+    const boostBtn = makePaintedBtn({
+      width: boxW - 40,
+      height: 76,
+      label: '✦ 公关加码再战（威力 +55%）',
       sub: GameState.save.money >= boostCost ? `消耗公关预算 ¥${formatMoney(boostCost)}` : '免费激励助威开启',
+      gold: true,
+      fontSize: 22,
       onTap: onBoostRetry,
     });
-    boostBtn.position.set(0, chH / 2 - 172);
+    boostBtn.position.set(0, chH / 2 - 156);
 
-    const freeBtn = new Button({
-      width: cw - 110,
-      height: 74,
-      variant: 'gold',
-      fontSize: 23,
-      label: '免费调整出牌顺序再战',
+    const freeBtn = makePaintedBtn({
+      width: boxW - 40,
+      height: 68,
+      label: '免费重整出牌再战',
+      gold: false,
+      fontSize: 21,
       onTap: onFreeRetry,
     });
-    freeBtn.position.set(0, chH / 2 - 76);
+    freeBtn.position.set(0, chH / 2 - 66);
 
     this._card.addChild(boostBtn, freeBtn);
   }
 
-  /** 播放章节结尾的高潮二选一爽点抉择（展示玫瑰 + 灵感 + 内幕券战略收益） */
+  /** 播放章节结尾的高潮二选一爽点抉择（暖白瓷鎏金高定统一风格） */
   showClimax(chapterId: number): Promise<boolean> {
     const def = CHAPTER_CLIMAXES.get(chapterId);
     if (!def || GameState.save.claimedClimaxes.includes(chapterId)) return Promise.resolve(false);
@@ -608,32 +773,32 @@ class BusinessBattleModalClass extends PIXI.Container {
 
     const W = Game.logicWidth;
     const H = Game.logicHeight;
-    this._dim.clear().beginFill(0x33271D, 0.52).drawRect(0, 0, W, H).endFill();
+    this._dim.clear().beginFill(0x2E2018, 0.56).drawRect(0, 0, W, H).endFill();
     for (const c of this._card.removeChildren()) c.destroy({ children: true });
 
     const cw = 656;
-    const chH = 590;
-    this._card.position.set(W / 2, H / 2 + 16);
+    const chH = 560;
+    this._card.position.set(W / 2, H / 2 + 12);
 
     const panel = makeOrnatePanel(cw, chH);
     panel.position.set(-cw / 2, -chH / 2);
     const ribbon = makeRibbonHeader('女主高光战略抉择', 520);
     ribbon.position.set(0, -chH / 2 + 12);
 
-    const prompt = makeText(def.prompt, 23, COLORS.ink);
+    const prompt = makeText(def.prompt, 22, COLORS.ink, true);
     prompt.style.wordWrap = true;
     prompt.style.wordWrapWidth = cw - 88;
     prompt.style.breakWords = true;
-    prompt.style.lineHeight = 36;
+    prompt.style.lineHeight = 34;
     prompt.style.align = 'center';
     prompt.anchor.set(0.5, 0);
-    prompt.position.set(0, -chH / 2 + 96);
+    prompt.position.set(0, -chH / 2 + 98);
     this._card.addChild(panel, ribbon, prompt);
 
     const formatSub = (c: { roses: number; inspiration: number; insiderTokens: number }): string => {
-      const parts = [`心动玫瑰+${c.roses}`, `研发灵感+${c.inspiration}`];
+      const parts = [`玫瑰+${c.roses}`, `灵感+${c.inspiration}`];
       if (c.insiderTokens > 0) parts.push(`内幕券+${c.insiderTokens}`);
-      return `战略红利：${parts.join(' · ')}`;
+      return parts.join(' · ');
     };
 
     const pick = (which: 'A' | 'B'): void => {
@@ -644,27 +809,27 @@ class BusinessBattleModalClass extends PIXI.Container {
       this._closeCurrent(true);
     };
 
-    const btnA = new Button({
-      width: cw - 80,
-      height: 88,
-      variant: 'rose',
-      fontSize: 22,
+    const btnA = makePaintedBtn({
+      width: cw - 76,
+      height: 84,
       label: def.choiceA.label,
       sub: formatSub(def.choiceA),
+      gold: true,
+      fontSize: 21,
       onTap: () => pick('A'),
     });
-    btnA.position.set(0, chH / 2 - 186);
+    btnA.position.set(0, chH / 2 - 180);
 
-    const btnB = new Button({
-      width: cw - 80,
-      height: 88,
-      variant: 'gold',
-      fontSize: 22,
+    const btnB = makePaintedBtn({
+      width: cw - 76,
+      height: 84,
       label: def.choiceB.label,
       sub: formatSub(def.choiceB),
+      gold: false,
+      fontSize: 21,
       onTap: () => pick('B'),
     });
-    btnB.position.set(0, chH / 2 - 80);
+    btnB.position.set(0, chH / 2 - 78);
 
     this._card.addChild(btnA, btnB);
     this.alpha = 0;

@@ -28,6 +28,29 @@ export interface ActiveDispatch {
   endAt: number;
 }
 
+export interface StagePartnerSlot {
+  kind: 'hero' | 'staff';
+  id: string;
+}
+
+export interface CheckinSave {
+  daysClaimed: number;
+  lastClaimDay: string;
+}
+
+export interface OnlineRewardSave {
+  day: string;
+  elapsedSec: number;
+  claimed: number[];
+}
+
+export interface DailyTaskSave {
+  day: string;
+  progress: Record<string, number>;
+  claimedTasks: string[];
+  claimedChests: number[];
+}
+
 export interface GameSave {
   version: number;
   money: number;
@@ -98,6 +121,32 @@ export interface GameSave {
   unlockedFeatures: FeatureId[];
   /** 已完成或主动跳过的引导阶段 ID 列表 */
   completedGuides: string[];
+
+  // ---- P0 商业化 IAA 与留存系统 ----
+  /** 收益飙升转盘等级 (1~5)、当前生效倍率、失效时间戳与累计抽取次数 */
+  wheelLevel: number;
+  wheelMult: number;
+  wheelUntil: number;
+  wheelSpins: number;
+  /** 闺蜜连点器点击倍率与失效时间戳 */
+  multiTapMult: number;
+  multiTapUntil: number;
+  /** 全自动营业管家失效时间戳 */
+  autoTapUntil: number;
+  /** 今日豪门财神急单累计阶梯次数 */
+  rushTierCount: number;
+  /** 7天豪门签到进度 */
+  checkin: CheckinSave;
+  /** 每日在线领好礼 */
+  onlineReward: OnlineRewardSave;
+  /** 每日活跃任务与宝箱 */
+  dailyTask: DailyTaskSave;
+  /** 主舞台陪站帅哥配置（最多 2 位） */
+  stagePartners: StagePartnerSlot[];
+  /** 玩家是否手动编辑过舞台陪站（为 false 时自动派已解锁前 2 位登台） */
+  stagePartnersManual: boolean;
+  /** 主舞台互动律动开关 */
+  stageDanceOn: boolean;
 }
 
 const DEFAULT_BOARD = ['dp_osmanthus_pick', 'dp_night_delivery', 'dp_street_busking', 'dp_campus_fest'];
@@ -158,6 +207,20 @@ export function createSave(now = Date.now()): GameSave {
     areaCrownLevels: {},
     unlockedFeatures: [],
     completedGuides: [],
+    wheelLevel: 1,
+    wheelMult: 1,
+    wheelUntil: 0,
+    wheelSpins: 0,
+    multiTapMult: 1,
+    multiTapUntil: 0,
+    autoTapUntil: 0,
+    rushTierCount: 0,
+    checkin: { daysClaimed: 0, lastClaimDay: '' },
+    onlineReward: { day: '', elapsedSec: 0, claimed: [] },
+    dailyTask: { day: '', progress: {}, claimedTasks: [], claimedChests: [] },
+    stagePartners: [],
+    stagePartnersManual: false,
+    stageDanceOn: true,
   };
 }
 
@@ -216,6 +279,34 @@ export function normalizeSave(raw: unknown, now = Date.now()): GameSave {
     lastActiveAt: nonNegative(r.lastActiveAt) || now,
     unlockedFeatures: [],
     completedGuides: [],
+    wheelLevel: Math.max(1, Math.min(5, Math.floor(nonNegative(r.wheelLevel) || 1))),
+    wheelMult: Math.max(1, nonNegative(r.wheelMult) || 1),
+    wheelUntil: nonNegative(r.wheelUntil),
+    wheelSpins: Math.floor(nonNegative(r.wheelSpins)),
+    multiTapMult: Math.max(1, nonNegative(r.multiTapMult) || 1),
+    multiTapUntil: nonNegative(r.multiTapUntil),
+    autoTapUntil: nonNegative(r.autoTapUntil),
+    rushTierCount: Math.floor(nonNegative(r.rushTierCount)),
+    checkin: {
+      daysClaimed: Math.min(7, Math.floor(nonNegative(r.checkin?.daysClaimed))),
+      lastClaimDay: typeof r.checkin?.lastClaimDay === 'string' ? r.checkin.lastClaimDay : '',
+    },
+    onlineReward: {
+      day: typeof r.onlineReward?.day === 'string' ? r.onlineReward.day : '',
+      elapsedSec: nonNegative(r.onlineReward?.elapsedSec),
+      claimed: Array.isArray(r.onlineReward?.claimed) ? [...r.onlineReward.claimed] : [],
+    },
+    dailyTask: {
+      day: typeof r.dailyTask?.day === 'string' ? r.dailyTask.day : '',
+      progress: r.dailyTask?.progress && typeof r.dailyTask.progress === 'object' ? { ...r.dailyTask.progress } : {},
+      claimedTasks: Array.isArray(r.dailyTask?.claimedTasks) ? [...r.dailyTask.claimedTasks] : [],
+      claimedChests: Array.isArray(r.dailyTask?.claimedChests) ? [...r.dailyTask.claimedChests] : [],
+    },
+    stagePartners: Array.isArray(r.stagePartners)
+      ? r.stagePartners.filter((p): p is StagePartnerSlot => Boolean(p && (p.kind === 'hero' || p.kind === 'staff') && typeof p.id === 'string')).slice(0, 2)
+      : [],
+    stagePartnersManual: Boolean(r.stagePartnersManual),
+    stageDanceOn: r.stageDanceOn === undefined ? true : Boolean(r.stageDanceOn),
   };
 
   // 若是接入渐进解锁系统前的老存档（缺少 unlockedFeatures 字段），无损自动回填已达标功能与已完成引导

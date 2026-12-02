@@ -6,28 +6,40 @@ import type { HeroId } from './story.ts';
 import type { OutfitId, ShopId } from './world.ts';
 
 export const ICONS = {
-  shop: 'subpkg_images/v6_ico_nav_shop_on.png',
-  shopOff: 'subpkg_images/v6_ico_nav_shop_off.png',
-  rose: 'subpkg_images/v6_ico_nav_hero_on.png',
-  roseOff: 'subpkg_images/v6_ico_nav_hero_off.png',
-  staff: 'subpkg_images/v6_ico_nav_staff_on.png',
-  staffOff: 'subpkg_images/v6_ico_nav_staff_off.png',
-  story: 'subpkg_images/v6_ico_nav_story_on.png',
-  storyOff: 'subpkg_images/v6_ico_nav_story_off.png',
-  wardrobe: 'subpkg_images/v6_ico_nav_wardrobe_on.png',
-  wardrobeOff: 'subpkg_images/v6_ico_nav_wardrobe_off.png',
+  // v16 统一全彩高光 3D 珐琅导航与入口图标（告别灰白草图风格割裂）
+  shop: 'subpkg_images/v16_ico_nav_shop.png',
+  shopOff: 'subpkg_images/v16_ico_nav_shop.png',
+  rose: 'subpkg_images/v16_ico_nav_hero.png',
+  roseOff: 'subpkg_images/v16_ico_nav_hero.png',
+  staff: 'subpkg_images/v16_ico_nav_staff.png',
+  staffOff: 'subpkg_images/v16_ico_nav_staff.png',
+  story: 'subpkg_images/v16_ico_nav_story.png',
+  storyOff: 'subpkg_images/v16_ico_nav_story.png',
+  wardrobe: 'subpkg_images/v16_ico_nav_wardrobe.png',
+  wardrobeOff: 'subpkg_images/v16_ico_nav_wardrobe.png',
 
   live: 'subpkg_images/v6_ico_side_live.png',
   gift: 'subpkg_images/v6_ico_side_rush.png',
-  phone: 'subpkg_images/v6_ico_side_phone.png',
+  phone: 'subpkg_images/v16_ico_side_phone.png',
   crown: 'subpkg_images/v6_ico_side_buff.png',
-  event: 'subpkg_images/v6_ico_side_event.png',
-  sideLab: 'subpkg_images/v12_ico_side_lab.png',
-  sideStock: 'subpkg_images/v12_ico_side_stock.png',
-  sideDispatch: 'subpkg_images/v12_ico_side_dispatch.png',
+  event: 'subpkg_images/v16_ico_side_event.png',
+  sideLab: 'subpkg_images/v16_ico_side_lab.png',
+  sideStock: 'subpkg_images/v16_ico_side_stock.png',
+  sideDispatch: 'subpkg_images/v16_ico_side_dispatch.png',
 
-  currencyRose: 'subpkg_images/v6_ico_currency_rose.png',
-  coins: 'subpkg_images/v6_ico_currency_cash.png',
+  // P0 高对比度宝石金 IAA 与留存徽章
+  p0Rush10: 'subpkg_images/v15_ico_rush10.png',
+  p0Wheel: 'subpkg_images/v15_ico_wheel.png',
+  p0MultiTap: 'subpkg_images/v15_ico_multitap.png',
+  p0AutoTap: 'subpkg_images/v15_ico_autotap.png',
+  p0StageCfg: 'subpkg_images/v15_ico_stagecfg.png',
+  p0Checkin: 'subpkg_images/v15_ico_checkin.png',
+  p0Online: 'subpkg_images/v15_ico_online.png',
+  p0Daily: 'subpkg_images/v15_ico_daily.png',
+  p0Palace: 'subpkg_images/v15_ico_palace.png',
+
+  currencyRose: 'subpkg_images/v18_ico_currency_rose.png',
+  coins: 'subpkg_images/v18_ico_currency_cash.png',
   questStar: 'subpkg_images/v6_ico_quest_star.png',
   trophy: 'subpkg_images/v6_ico_reward_trophy.png',
   lock: 'subpkg_images/v6_ico_lock_ornate.png',
@@ -96,6 +108,12 @@ export const UI_SLICES = {
   v8GlassHeroDock: 'subpkg_images/v8_glass_hero_dock.png',
   v8CardShopBanner: 'subpkg_images/v8_card_shop_banner.png',
   v8CardShopReady: 'subpkg_images/v8_card_shop_ready.png',
+
+  // v16 彩绘高光立体奢华按钮与宝石镶钻胶囊切片（替换首页所有代码硬绘色块）
+  v16BtnCtaGold: 'subpkg_images/v16_btn_cta_gold.png',
+  v16BtnCtaAmber: 'subpkg_images/v16_btn_cta_amber.png',
+  v16PillIvoryGold: 'subpkg_images/v16_pill_ivory_gold.png',
+  v16PillSapphireGold: 'subpkg_images/v16_pill_sapphire_gold.png',
 } as const;
 
 export const UI_SKINS = {
@@ -319,11 +337,24 @@ export const HERO_THUMB_POOL: Readonly<Record<HeroId, readonly string[]>> = {
   ],
 };
 
-/** 首屏预热全部 @2x UI 切片与贴纸图标 */
+/** 首屏预热全部 @2x UI 切片、贴纸图标、物理喷泉与全 9 套苏晚自然眨眼局部贴片 */
 export const BOOT_UI_TEXTURES: readonly string[] = [
   ...Object.values(ICONS),
   ...Object.values(UI_SLICES),
   ...Object.values(SHOP_STICKER_ICONS),
+  'subpkg_images/v15_fx_cash_bundle.png',
+  'subpkg_images/v15_fx_gold_gem.png',
+  'subpkg_images/v15_fx_rose_petal.png',
+  'subpkg_images/v15_fx_star_spark.png',
+  'subpkg_images/v17_blink_tee.png',
+  'subpkg_images/v17_blink_shirt.png',
+  'subpkg_images/v17_blink_tweed.png',
+  'subpkg_images/v17_blink_suit.png',
+  'subpkg_images/v17_blink_gown.png',
+  'subpkg_images/v17_blink_cheongsam.png',
+  'subpkg_images/v17_blink_rose_dress.png',
+  'subpkg_images/v17_blink_trench.png',
+  'subpkg_images/v17_blink_crimson_gown.png',
 ];
 
 export function outfitCounterPath(id: OutfitId): string {
@@ -448,3 +479,31 @@ export const ALL_RECIPE_LAB_TEXTURES: readonly string[] = [
   ...Object.values(SIGNATURE_RECIPE_ICONS),
   ...Object.values(BASE_PRODUCT_ICONS),
 ];
+
+/** P0 主舞台物理喷泉 VFX 与商业 IAA 弹窗插画 */
+export const P0_ASSETS = {
+  fxCashBundle: 'subpkg_images/v15_fx_cash_bundle.png',
+  fxGoldGem: 'subpkg_images/v15_fx_gold_gem.png',
+  fxRosePetal: 'subpkg_images/v15_fx_rose_petal.png',
+  fxStarSpark: 'subpkg_images/v15_fx_star_spark.png',
+  popFortuneGod: 'subpkg_images/v15_pop_fortune_god.png',
+  wheelDisc: 'subpkg_images/v15_wheel_disc.png',
+  palaceTier10: 'subpkg_images/v15_palace_tier10.jpg',
+} as const;
+
+/** v18 商战对决视觉美术包（分屏对峙舞台 + 4 套韩漫反派肖像 + 飞翼 VS 与 3 系徽章） */
+export const BATTLE_ASSETS = {
+  stageBg: 'subpkg_images/v18_battle_stage_bg.jpg',
+  vsBadge: 'subpkg_images/v18_battle_vs_badge.png',
+  suitIcons: {
+    rep: 'subpkg_images/v18_battle_suit_rep.png',
+    cap: 'subpkg_images/v18_battle_suit_cap.png',
+    leg: 'subpkg_images/v18_battle_suit_leg.png',
+  },
+  rivals: {
+    auntie: 'subpkg_images/v18_rival_auntie.jpg',
+    heiress: 'subpkg_images/v18_rival_heiress.jpg',
+    tycoon: 'subpkg_images/v18_rival_tycoon.jpg',
+    syndicate: 'subpkg_images/v18_rival_syndicate.jpg',
+  },
+} as const;
