@@ -1,35 +1,34 @@
 #!/usr/bin/env python3
-"""本机远程调用 Colab 2D 美术拆层与微动效工作站（See-Through / BiRefNet / LivePortrait / Qwen-Image-Layered）。
+"""通用本机 CLI：远程调用 Colab 2D 美术拆层与微动效工作站（See-Through / BiRefNet / LivePortrait / Qwen-Image-Layered）。
 
 首次绑定 Colab 隧道地址（只需贴一次，后续自动读取 ~/.config/studio_2d/endpoint.json）：
-  python3 tools/studio_2d.py --save-endpoint "https://xxxx.trycloudflare.com" --token "yyy"
+  python3 ~/.cursor/skills/colab-gpu-studio/scripts/studio_2d.py \
+    --save-endpoint "https://xxxx.trycloudflare.com" --token "<TOKEN>"
 
-1. See-Through 角色立绘自动拆层（输出 PSD + 全部分层透明 PNG + layers.json）：
-  python3 tools/studio_2d.py --mode seethrough \
-    --image minigame/subpkg_images/hero_jiangxubai.png \
-    --output-dir ../game_assets/duanju/assets/layered/hero_jiangxubai
+1. See-Through 角色立绘自动拆层（输出 PSD + 全部分层透明 PNG + layers.json + preview_grid.jpg）：
+  python3 ~/.cursor/skills/colab-gpu-studio/scripts/studio_2d.py --mode seethrough \
+    --image character.png --output-dir out/layered_char
 
-2. BiRefNet 发丝级超高精度抠图（直接输出无损透明 PNG）：
-  python3 tools/studio_2d.py --mode birefnet \
+2. BiRefNet 发丝级超高精度抠图（直接输出无损透明 PNG，L4/A100 可加 --hr 2048px）：
+  python3 ~/.cursor/skills/colab-gpu-studio/scripts/studio_2d.py --mode birefnet \
     --image raw_sprite.jpg --output cutout.png
 
-3. LivePortrait 静态头像/半身立绘微动效驱动（内置温和眨眼/点头模板或自定义驱动视频）：
-  python3 tools/studio_2d.py --mode liveportrait \
-    --image minigame/subpkg_images/portrait_jiangxubai.jpg \
-    --driving-preset d0 --output jxb_idle.mp4
+3. LivePortrait 静态头像/半身立绘微动效驱动（内置驱动模板 d0/d1/d14 或自定义驱动视频）：
+  python3 ~/.cursor/skills/colab-gpu-studio/scripts/studio_2d.py --mode liveportrait \
+    --image portrait.png --driving-preset d1 --output idle.mp4
 
 4. Qwen-Image-Layered 通用场景/UI/门店图拆层（需 Colab L4/A100 并勾选 ENABLE_QWEN_LAYERED）：
-  python3 tools/studio_2d.py --mode qwen_layered \
-    --image minigame/subpkg_images/v14_interior_cafe.jpg \
-    --prompt "warm luxury coffee shop interior with counter, pastries, and window view" \
-    --output-dir ../game_assets/duanju/assets/layered/cafe_interior
+  python3 ~/.cursor/skills/colab-gpu-studio/scripts/studio_2d.py --mode qwen_layered \
+    --image scene.jpg --prompt "clean layered game interior" --output-dir out/scene_layers
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import json
+import math
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -54,8 +53,8 @@ def load_endpoint(explicit_url: str | None, explicit_token: str | None) -> tuple
     if not url or not token:
         raise Studio2DError(
             "缺少 Colab STUDIO2D_ENDPOINT 或 STUDIO2D_TOKEN。\n"
-            "请先在 Colab 运行 tools/colab_2d_studio.ipynb，然后执行：\n"
-            "  python3 tools/studio_2d.py --save-endpoint https://xxxx.trycloudflare.com --token <TOKEN>"
+            "请先在 Colab 运行 colab_2d_studio.ipynb，然后执行：\n"
+            "  python3 studio_2d.py --save-endpoint https://xxxx.trycloudflare.com --token <TOKEN>"
         )
     return url.rstrip("/"), token
 
@@ -69,7 +68,7 @@ def _opener() -> urllib.request.OpenerDirector:
 
 def api_json(method: str, url: str, token: str, payload: dict | None = None, timeout: int = 90) -> dict:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json", "User-Agent": "duanju-studio2d-cli/1.0"}
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json", "User-Agent": "dev-skill-studio2d-cli/1.0"}
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -90,7 +89,7 @@ def api_json(method: str, url: str, token: str, payload: dict | None = None, tim
                 time.sleep(2 * (attempt + 1))
                 continue
     raise Studio2DError(
-        f"网络请求失败（若本机需代理访问 trycloudflare.com，请带 HTTPS_PROXY=http://127.0.0.1:7890）: {last_err}"
+        f"网络请求失败（若本机需代理访问 trycloudflare.com，请带 HTTPS_PROXY=http://127.0.0.1:7897）: {last_err}"
     ) from last_err
 
 
@@ -99,7 +98,7 @@ def download_file(url: str, token: str, dest: Path, timeout: int = 300) -> int:
     tmp = dest.with_suffix(dest.suffix + ".part")
     req = urllib.request.Request(
         url,
-        headers={"Authorization": f"Bearer {token}", "User-Agent": "duanju-studio2d-cli/1.0"},
+        headers={"Authorization": f"Bearer {token}", "User-Agent": "dev-skill-studio2d-cli/1.0"},
         method="GET",
     )
     with _opener().open(req, timeout=timeout) as resp, tmp.open("wb") as f:
@@ -123,8 +122,88 @@ def b64_file(p: str) -> tuple[str, str]:
     return path.suffix.lower() or ".png", base64.b64encode(path.read_bytes()).decode("ascii")
 
 
+def unpack_local_psd(psd_path: Path, out_dir: Path) -> None:
+    """在本机用 psd-tools 解包 Colab 回传的原始 .psd，输出 layers/*.png、layers.json 与棋盘格预览图（零 Colab RAM 风险）。"""
+    try:
+        from PIL import Image, ImageDraw
+        from psd_tools import PSDImage
+    except ImportError:
+        print(f"提示：已保存原始 PSD -> {psd_path}（若需自动拆 PNG，请在本机安装 pip install psd-tools pillow）")
+        return
+
+    psd = PSDImage.open(str(psd_path))
+    layers_dir = out_dir / "layers"
+    layers_dir.mkdir(parents=True, exist_ok=True)
+    flat_layers = []
+
+    def walk(node, prefix=""):
+        for child in node:
+            if child.is_group():
+                walk(child, prefix=f"{prefix}{child.name}/" if child.name else prefix)
+            else:
+                flat_layers.append((f"{prefix}{child.name}", child))
+
+    walk(psd)
+    meta = []
+    saved = []
+    for idx, (full_name, layer) in enumerate(flat_layers):
+        rgba = layer.composite()
+        if rgba is None or rgba.width == 0 or rgba.height == 0:
+            continue
+        rgba = rgba.convert("RGBA")
+        bbox = rgba.getbbox()
+        if bbox is None:
+            continue
+        sname = re.sub(r"[^0-9A-Za-z_\-\u4e00-\u9fff]+", "_", (full_name or "").strip()).strip("_") or f"layer_{idx:02d}"
+        fname = f"{idx:02d}_{sname}.png"
+        cropped = rgba.crop(bbox)
+        left, top = int(layer.left + bbox[0]), int(layer.top + bbox[1])
+        cropped.save(layers_dir / fname, "PNG")
+        info = {
+            "index": idx,
+            "name": full_name or sname,
+            "file": f"layers/{fname}",
+            "left": left,
+            "top": top,
+            "width": int(cropped.width),
+            "height": int(cropped.height),
+            "canvas_width": int(psd.width),
+            "canvas_height": int(psd.height),
+            "visible": bool(layer.visible),
+            "opacity": int(layer.opacity),
+        }
+        meta.append(info)
+        saved.append((info, cropped))
+
+    (out_dir / "layers.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    if saved:
+        cols = min(5, max(1, math.ceil(math.sqrt(len(saved)))))
+        rows = math.ceil(len(saved) / cols)
+        cw, ch = 280, 360
+        grid = Image.new("RGB", (cols * cw, rows * ch), (32, 35, 44))
+        draw = ImageDraw.Draw(grid)
+        tile = Image.new("RGBA", (cw - 14, ch - 40), (112, 116, 126, 255))
+        td = ImageDraw.Draw(tile)
+        for yy in range(0, tile.height, 16):
+            for xx in range(0, tile.width, 16):
+                if ((xx // 16) + (yy // 16)) % 2 == 0:
+                    td.rectangle([xx, yy, xx + 15, yy + 15], fill=(134, 138, 148, 255))
+        for i, (info, im) in enumerate(saved):
+            cell = tile.copy()
+            sc = min((cell.width - 10) / max(1, im.width), (cell.height - 10) / max(1, im.height))
+            nw, nh = max(1, round(im.width * sc)), max(1, round(im.height * sc))
+            cell.alpha_composite(im.resize((nw, nh), Image.Resampling.LANCZOS), ((cell.width - nw) // 2, (cell.height - nh) // 2))
+            ox, oy = (i % cols) * cw + 7, (i // cols) * ch + 7
+            grid.paste(cell.convert("RGB"), (ox, oy))
+            draw.text((ox + 2, oy + cell.height + 4), f"#{info['index']:02d} {info['name']}"[:32], fill=(255, 232, 175))
+        grid.save(out_dir / "preview_grid.jpg", "JPEG", quality=92)
+    print(f"本机已解包 PSD（{psd.width}x{psd.height}），共 {len(meta)} 个图层 -> {out_dir}")
+    for ly in meta:
+        print(f"  [{ly['index']:02d}] {ly['name']} ({ly['width']}x{ly['height']} @ {ly['left']},{ly['top']})")
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="调用 Colab 2D 拆层与微动效工作站")
+    ap = argparse.ArgumentParser(description="调用 Colab 2D 美术拆层与微动效工作站")
     ap.add_argument("--endpoint", help="Colab trycloudflare 地址")
     ap.add_argument("--token", help="Colab 打印的 STUDIO2D_TOKEN")
     ap.add_argument("--save-endpoint", help="保存端点到 ~/.config/studio_2d/endpoint.json 并探活")
@@ -132,7 +211,7 @@ def main() -> int:
     ap.add_argument("--mode", default="seethrough", choices=("seethrough", "birefnet", "liveportrait", "qwen_layered"))
     ap.add_argument("--image", default="", help="输入源图路径")
     ap.add_argument("--driving", default="", help="LivePortrait 自定义驱动视频或 .pkl 路径")
-    ap.add_argument("--driving-preset", default="d0", help="LivePortrait 内置驱动模板名（如 d0, d5, d6, d13）")
+    ap.add_argument("--driving-preset", default="d0", help="LivePortrait 内置驱动模板名（如 d0, d1, d2, d14）")
     ap.add_argument("--prompt", default="", help="Qwen-Image-Layered 场景描述提示词")
     ap.add_argument("--steps", type=int, default=40, help="Qwen-Image-Layered 推理步数")
     ap.add_argument("--seed", type=int, default=42)
@@ -209,9 +288,12 @@ def main() -> int:
         if args.output_dir:
             out_dir = Path(args.output_dir).expanduser().resolve()
             out_dir.mkdir(parents=True, exist_ok=True)
-            archive = out_dir / f"result_{jid}{out_ext}"
+            archive = out_dir / (f"result_{jid}{out_ext}" if out_ext != ".psd" else "result.psd")
             nbytes = download_file(f"{endpoint}/v1/jobs/{jid}/result", token, archive)
             print(f"下载完成: {archive} ({nbytes / 1024:.1f} KB, 远端耗时 {status.get('elapsed_sec')}s)")
+            if out_ext == ".psd":
+                unpack_local_psd(archive, out_dir)
+                return 0
             if out_ext == ".zip":
                 with zipfile.ZipFile(archive, "r") as zf:
                     zf.extractall(out_dir)
