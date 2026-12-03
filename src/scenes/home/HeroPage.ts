@@ -6,7 +6,9 @@
 import * as PIXI from 'pixi.js';
 import { ICONS, UI_SLICES, heroFigurePath, heroPortraitPath } from '@/data/art';
 import { BOND_LEVELS, MAX_BOND } from '@/data/balance';
+import { HERO_LIVE_ATLASES } from '@/data/heroLiveMeta';
 import { HEROES, bondTitle, heroById, type HeroDef, type HeroId } from '@/data/story';
+import { LivingHeroActor } from './LivingHeroActor';
 import { shopById } from '@/data/world';
 import { AudioManager } from '@/core/AudioManager';
 import { Game } from '@/core/Game';
@@ -75,7 +77,7 @@ function formatHeroSkillValue(skill: HeroDef['skill'], level: number): string {
 }
 
 export class HeroPage extends Page {
-  private readonly _figure = new PIXI.Sprite();
+  private readonly _figure = new LivingHeroActor();
   private readonly _stage = new PIXI.Graphics();
   private readonly _swipeZone = new PIXI.Graphics();
   private readonly _info = new PIXI.Container();
@@ -92,7 +94,6 @@ export class HeroPage extends Page {
   constructor(onOpenChat?: (heroId: HeroId) => void) {
     super('心动伙伴');
     this._onOpenChat = onOpenChat;
-    this._figure.anchor.set(0.5, 1);
     this._swipeZone.eventMode = 'static';
     this._swipeZone.on('pointerdown', (e: PIXI.FederatedPointerEvent) => {
       this._pressX = e.global.x / Game.scale;
@@ -104,10 +105,15 @@ export class HeroPage extends Page {
       const dy = e.global.y / Game.scale - this._pressY;
       this._pressX = null;
       if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy)) this._step(dx < 0 ? 1 : -1);
+      else if (Math.abs(dx) < 16 && Math.abs(dy) < 16) this._figure.triggerInteract();
     };
     this._swipeZone.on('pointerup', end);
     this._swipeZone.on('pointerupoutside', end);
     this.body.addChild(this._stage, this._figure, this._swipeZone, this._info, this._avatars);
+  }
+
+  update(dt: number): void {
+    this._figure.update(dt);
   }
 
   show(id: HeroId): void {
@@ -125,6 +131,8 @@ export class HeroPage extends Page {
     for (const hero of HEROES) {
       gameTexture(heroFigurePath(hero.id));
       gameTexture(heroPortraitPath(hero.id));
+      const live = HERO_LIVE_ATLASES[hero.id];
+      if (live) gameTexture(live.path);
     }
   }
 
@@ -190,16 +198,16 @@ export class HeroPage extends Page {
 
     TweenManager.cancelTarget(this._figure);
     this._figure.position.set(cx, figBottom);
-    this._figure.tint = 0xffffff;
     this._figure.alpha = 1;
+    this._figure.setLayoutConstraints(figH, Game.logicWidth - 8);
     const infoLeft = FIG_COL + 6;
-    showFigure(this._figure, heroFigurePath(hero.id), Game.logicWidth - 8, figH, () => {
-      const half = this._figure.width / 2;
+    this._figure.loadHero(hero.id, heroFigurePath(hero.id), () => {
+      const half = this._figure.displayWidth / 2;
       let x = cx;
       if (x - half < 4) x = 4 + half;
       if (x + half > infoLeft + 24) x = infoLeft + 24 - half;
       this._figure.position.set(x, figBottom);
-    }, 'height');
+    });
 
     this._swipeZone.clear().beginFill(0x000000, 0.001).drawRect(0, top, FIG_COL + 8, bottom - top).endFill();
   }
@@ -790,6 +798,7 @@ export class HeroPage extends Page {
     this._tab = 'seen';
     this.setDarkTheme(false);
     this.rebuild();
+    this._figure.triggerInteract();
     const stamp = this._stamps[bond - 1];
     if (!stamp) return;
     stamp.scale.set(1.08);

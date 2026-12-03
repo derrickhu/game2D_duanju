@@ -1539,9 +1539,10 @@ export class HomeScene implements Scene {
     if (!this.container.visible || !this.container.parent) return;
     this._animTime += dt;
 
-    // 驱动 Spine 苏晚爆单/自动营业律动状态
+    // 驱动苏晚主舞台与心动伙伴男主活体动态立绘
     this._livingStage.setFeverActive(GameState.feverActive || GameState.autoTapActive);
     this._livingStage.update(dt);
+    if (this._heroPage.isOpen) this._heroPage.update(dt);
 
     // 顶栏 60fps 精确到元丝滑滚动印钞机！
     const targetMoney = GameState.save.money;
