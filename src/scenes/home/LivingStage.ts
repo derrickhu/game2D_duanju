@@ -1,6 +1,7 @@
 /**
- * 主舞台（v17 纯净女主 C 位高清舞台）：
- * 1. 核心女主采用 `AnimatedFrameActor`：全 9 套服装 100% 保留 1335px 锐利原画立绘 + 像素级自然眨眼局部贴片 + 极轻盈端庄呼吸（零摇晃、零怪异手势）；
+ * 主舞台（v20 纯净女主 C 位活体动作舞台）：
+ * 1. 核心女主采用 `AnimatedFrameActor`：1335px 原画 SimplePlane 柔体网格（自然胸廓呼吸、换重心 S 型微摆、裙摆/披风/长发微风波动）
+ *    + Colab LivePortrait 16 帧多表情活体头（弧形眨眼、俏皮 wink、明媚甜笑、灵动回眸）+ 自主待机/点击/升级/爆单走秀动作编排；
  * 2. 首页纯粹展示苏晚单人 C 位，不堆叠陪站男主，画面高级通透；
  * 3. 对象池物理撒钱喷泉 + 金色冲击波 + 3D 翻滚钞票/星钻/花瓣 + 暴击屏幕微震。
  */
@@ -74,6 +75,8 @@ export class LivingStage extends PIXI.Container {
   private _stageBottom = 1110;
   private _shakeTimer = 0;
   private _shakeMag = 0;
+  private _feverActive = false;
+  private _celebrateGlow = 0;
 
   private readonly _motes: Mote[] = [];
   private readonly _particles: BurstParticle[] = [];
@@ -136,6 +139,7 @@ export class LivingStage extends PIXI.Container {
   }
 
   setFeverActive(active: boolean): void {
+    this._feverActive = active;
     this._figureActor.setFeverDance(active);
   }
 
@@ -205,7 +209,7 @@ export class LivingStage extends PIXI.Container {
     burstCount = 8,
     isCrit = false,
   ): void {
-    this._figureActor.triggerTapCheer();
+    this._figureActor.triggerTapCheer(isCrit);
 
     if (isCrit) {
       this._shakeTimer = 0.13;
@@ -230,6 +234,7 @@ export class LivingStage extends PIXI.Container {
   /** 手艺升级 / 大奖中奖触发双倍喷泉礼花 */
   triggerUpgradeCelebration(globalPos?: PIXI.Point, walletTarget?: PIXI.Point): void {
     this._figureActor.triggerUpgradeJoy();
+    this._celebrateGlow = 1;
     this._shakeTimer = 0.16;
     this._shakeMag = 4.8;
 
@@ -247,7 +252,14 @@ export class LivingStage extends PIXI.Container {
     this._time += clampedDt;
 
     this._figureActor.update(clampedDt);
-    this._sunRay.alpha = 0.10 + Math.sin(this._time * 1.2) * 0.04;
+    this._sunRay.alpha = (this._feverActive ? 0.15 : 0.10) + Math.sin(this._time * 1.2) * 0.04;
+    if (this._celebrateGlow > 0) {
+      this._celebrateGlow = Math.max(0, this._celebrateGlow - clampedDt * 0.72);
+    }
+    this._backGlow.alpha =
+      (this._feverActive ? 1.28 : 0.92) +
+      Math.sin(this._time * 1.68) * 0.14 +
+      this._celebrateGlow * 0.55;
 
     // 暴击/升级屏幕短促微震
     if (this._shakeTimer > 0) {

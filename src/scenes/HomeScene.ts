@@ -1543,6 +1543,7 @@ export class HomeScene implements Scene {
     this._livingStage.setFeverActive(GameState.feverActive || GameState.autoTapActive);
     this._livingStage.update(dt);
     if (this._heroPage.isOpen) this._heroPage.update(dt);
+    if (this._outfitSheet.isOpen) this._outfitSheet.update(dt);
 
     // 顶栏 60fps 精确到元丝滑滚动印钞机！
     const targetMoney = GameState.save.money;

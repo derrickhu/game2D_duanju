@@ -37,6 +37,7 @@ import {
   watchTextures,
   whenTextureReady,
 } from '@/utils/assets';
+import { AnimatedFrameActor } from './AnimatedFrameActor';
 
 const THUMB_H = 114;
 const THUMB_W = 122;
@@ -49,7 +50,7 @@ export class OutfitSheet extends Page {
   private readonly _preview = new PIXI.Container();
   private readonly _scene = new PIXI.Sprite();
   private readonly _sceneShade = new PIXI.Graphics();
-  private readonly _figure = new PIXI.Sprite();
+  private readonly _figure = new AnimatedFrameActor();
   private readonly _frame = new PIXI.Graphics();
   private readonly _frameMask = new PIXI.Graphics();
   private readonly _label = new PIXI.Container();
@@ -71,7 +72,6 @@ export class OutfitSheet extends Page {
 
   constructor() {
     super('千金衣橱');
-    this._figure.anchor.set(0.5, 1);
     this._preview.addChild(this._scene, this._sceneShade, this._figure, this._frameMask, this._frame, this._label);
     this._scene.mask = this._frameMask;
     this._preview.eventMode = 'static';
@@ -84,7 +84,11 @@ export class OutfitSheet extends Page {
       const dx = e.global.x / Game.scale - this._pressX;
       const dy = e.global.y / Game.scale - this._pressY;
       this._pressX = null;
-      if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy)) this._step(dx < 0 ? 1 : -1);
+      if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy)) {
+        this._step(dx < 0 ? 1 : -1);
+      } else if (Math.hypot(dx, dy) < 16) {
+        this._figure.triggerTapCheer(false);
+      }
     };
     this._preview.on('pointerup', end);
     this._preview.on('pointerupoutside', end);
@@ -124,6 +128,11 @@ export class OutfitSheet extends Page {
     watchTextures(allPaths, () => {
       if (this.isOpen) this.rebuild();
     });
+  }
+
+  update(dt: number): void {
+    if (!this.isOpen) return;
+    this._figure.update(dt);
   }
 
   protected layoutBody(top: number, bottom: number): void {
@@ -220,7 +229,9 @@ export class OutfitSheet extends Page {
     this._figure.filters = null;
     if (!open) applyGray(this._figure);
     this._figure.alpha = open ? 1 : 0.62;
-    showFigure(this._figure, outfitFigurePath(o.id), w * 0.74, h - 24);
+    this._figure.setDanceEnabled(open);
+    this._figure.setLayoutConstraints(h - 24, w * 0.74);
+    this._figure.loadOutfit(o.id, outfitFigurePath(o.id));
 
     for (const c of this._label.removeChildren()) c.destroy({ children: true });
 
