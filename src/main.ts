@@ -106,9 +106,9 @@ async function main(): Promise<void> {
   GameState.start();
   AudioManager.playBgm('home');
 
-  // 首帧之后再挂分享菜单，太早调用真机会静默失败
+  // 首帧之后再挂分享菜单，太早调用真机会静默失败；自动随机匹配 4 组 5:4 分享图与文案
   globalThis.setTimeout(() => {
-    Platform.bindShareMenu(() => '翻盘女王');
+    Platform.bindShareMenu();
   }, 0);
 
   analytics.trackSessionStart({

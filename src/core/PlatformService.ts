@@ -354,18 +354,39 @@ class PlatformServiceClass {
     }
   }
 
-  /** 主包分享图，微信会话卡片建议约 5:4。为空时微信用当前画面截图。 */
-  readonly shareImageUrls: string[] = [];
+  /** 主包分享文案池，转发时与 shareImageUrls 独立随机组合。 */
+  readonly shareTitles: readonly string[] = [
+    '被赶出豪门？四大顶级大佬排着队帮我翻盘！',
+    '从老街甜品摊到云顶首富女皇，这波逆袭太爽了！',
+    '搞钱恋爱两不误，今晚的皇冠和大佬我全都要！',
+    '点点屏幕就赚翻？看我一步步从地摊逆袭成云城首富！',
+  ];
+
+  /** 主包分享图池（5:4，1000×800，位于主包 boot/ 目录），转发时与 shareTitles 独立随机组合。 */
+  readonly shareImageUrls: string[] = [
+    'boot/share_queen.jpg',
+    'boot/share_glowup.jpg',
+    'boot/share_counter.jpg',
+    'boot/share_romance.jpg',
+  ];
+
+  pickShareTitle(): string {
+    const list = this.shareTitles;
+    return list[Math.floor(Math.random() * list.length)] || '翻盘女王';
+  }
 
   pickShareImage(): string | undefined {
     const list = this.shareImageUrls;
     return list[Math.floor(Math.random() * list.length)];
   }
 
-  bindShareMenu(getTitle: () => string, getImageUrl?: () => string): void {
+  bindShareMenu(getTitle?: () => string, getImageUrl?: () => string): void {
     const api = this._api;
     if (!api) return;
-    const imageUrl = () => getImageUrl?.() || this.pickShareImage();
+    const resolvePayload = (): { title: string; imageUrl: string | undefined } => ({
+      title: getTitle ? getTitle() : this.pickShareTitle(),
+      imageUrl: getImageUrl ? getImageUrl() : this.pickShareImage(),
+    });
     try {
       api.showShareMenu?.({
         withShareTicket: true,
@@ -376,29 +397,28 @@ class PlatformServiceClass {
       api.onShareAppMessage?.((res?: { from?: string }) => {
         const from = String(res?.from || '');
         const entryPoint = from === 'button' ? 'wx_button' : from === 'menu' ? 'wx_menu' : 'wx_other';
-        const title = getTitle();
-        const image = imageUrl();
-        analytics.trackShareAppMessage(entryPoint, { title, image_url: image ?? "" });
-        return { title, imageUrl: image };
+        const { title, imageUrl } = resolvePayload();
+        analytics.trackShareAppMessage(entryPoint, { title, image_url: imageUrl ?? "" });
+        return { title, imageUrl };
       });
     } catch (_) {}
     try {
       api.onShareTimeline?.(() => {
-        const title = getTitle();
-        const image = imageUrl();
-        analytics.trackShareTimeline('wx_timeline', { title, image_url: image ?? "" });
-        return { title, imageUrl: image };
+        const { title, imageUrl } = resolvePayload();
+        analytics.trackShareTimeline('wx_timeline', { title, image_url: imageUrl ?? "" });
+        return { title, imageUrl };
       });
     } catch (_) {}
   }
 
-  shareAppMessage(opts: { title: string; imageUrl?: string }): boolean {
+  shareAppMessage(opts: { title?: string; imageUrl?: string } = {}): boolean {
     try {
       if (typeof this._api?.shareAppMessage !== 'function') return false;
+      const title = opts.title || this.pickShareTitle();
       const imageUrl = opts.imageUrl || this.pickShareImage();
-      analytics.trackShareAppMessage('api_share_game', { title: opts.title, image_url: imageUrl ?? "" });
+      analytics.trackShareAppMessage('api_share_game', { title, image_url: imageUrl ?? "" });
       this._api.shareAppMessage({
-        title: opts.title,
+        title,
         imageUrl,
       });
       return true;
