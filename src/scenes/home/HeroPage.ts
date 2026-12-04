@@ -12,6 +12,7 @@ import {
   HERO_THUMB_POOL,
   HERO_UI_ASSETS,
   ICONS,
+  LUXURY_TAB_ASSETS,
   UI_SLICES,
   heroFigurePath,
   heroPortraitPath,
@@ -200,6 +201,9 @@ export class HeroPage extends Page {
         HERO_UI_ASSETS.salonBg,
         HERO_UI_ASSETS.noirBg,
         HERO_UI_ASSETS.cabinetBg,
+        LUXURY_TAB_ASSETS.roseActive,
+        LUXURY_TAB_ASSETS.plumActive,
+        LUXURY_TAB_ASSETS.ivoryIdle,
         UI_SLICES.v16PillIvoryGold,
         UI_SLICES.v16BtnCtaAmber,
         UI_SLICES.v16BtnCtaGold,
@@ -220,7 +224,7 @@ export class HeroPage extends Page {
   protected override onMoneyChanged(): void {
     for (const hero of HEROES) {
       const dot = this._dots.get(hero.id);
-      if (dot) dot.visible = heroHasNews(hero);
+      if (dot) dot.visible = effectiveBond(GameState.save, hero.id) > 0 && heroHasNews(hero);
     }
     const hero = heroById(this._id);
     if (!this._investWrap || !hero.shop) return;
@@ -603,10 +607,10 @@ export class HeroPage extends Page {
     const padX = 24;
     const fullW = W - padX * 2;
 
-    // 1. 柜顶双切页胶囊（她看见的 / 她看不见的） + 右侧典藏进度 / 暗面箴言
-    const tabY = cabinetTop + 22;
-    const tabH = 38;
-    const tabW = 136;
+    // 1. 柜顶轻奢 2D 彩绘珐琅双切页标签（她看见的 / 她看不见的）+ 右侧典藏进度 / 暗面箴言
+    const tabY = cabinetTop + 20;
+    const tabH = 44;
+    const tabW = 166;
     const hiddenNews = met && (
       hero.hiddenVideos.some((v) => isVideoUnlocked(save, v) && !save.watched.includes(v))
       || (!!hero.endingVideo && isVideoAdPending(save, hero.extraVideo))
@@ -618,30 +622,53 @@ export class HeroPage extends Page {
     tabs.forEach(([id, label, news], i) => {
       const on = this._tab === id;
       const t = new PIXI.Container();
-      t.position.set(padX + i * (tabW + 10), tabY);
-      t.addChild(
-        new PIXI.Graphics()
-          .lineStyle(on ? 1.8 : 1.2, on ? 0xFFE6A8 : 0xDFB870, on ? 0.98 : 0.45)
-          .beginFill(on ? (id === 'hidden' ? 0x8F2843 : 0xD95950) : 0x2F0D1B, on ? 0.98 : 0.82)
-          .drawRoundedRect(0, 0, tabW, tabH, tabH / 2)
-          .endFill(),
-      );
-      const lbl = makeText(label, 17, on ? 0xFFFFFF : 0xDFC4CB, true);
-      lbl.anchor.set(0.5);
-      lbl.position.set(tabW / 2, tabH / 2);
-      t.addChild(lbl);
-      if (news && !on) {
+      const tx = padX + i * (tabW + 12);
+      t.position.set(tx + tabW / 2, tabY + tabH / 2);
+
+      // 选中态轻柔外光晕 + @2x 彩绘珐琅金边标签（未选态用亮珍珠香槟色，深酒红底上也一眼清晰！）
+      if (on) {
         t.addChild(
           new PIXI.Graphics()
-            .lineStyle(1.6, 0xFFFFFF, 1)
-            .beginFill(0xFF424E, 1)
-            .drawCircle(tabW - 10, 7, 5.5)
+            .beginFill(id === 'hidden' ? 0xD85CA8 : 0xFF8878, 0.24)
+            .drawRoundedRect(-tabW / 2 - 3, -tabH / 2 - 3, tabW + 6, tabH + 6, (tabH + 6) / 2)
             .endFill(),
         );
       }
-      t.hitArea = new PIXI.Rectangle(-2, -4, tabW + 4, tabH + 8);
+      const tabPath = on
+        ? (id === 'hidden' ? LUXURY_TAB_ASSETS.plumActive : LUXURY_TAB_ASSETS.roseActive)
+        : LUXURY_TAB_ASSETS.ivoryIdle;
+      t.addChild(
+        createNineSlice2x(
+          { path: tabPath, pad2x: 4, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+          tabW,
+          tabH,
+          true,
+        ),
+      );
+
+      const lbl = on
+        ? makeDisplayText(label, 19, 0xFFFDF8, id === 'hidden' ? 0x4A0F36 : 0x7A1D2A, 3.0)
+        : makeText(label, 19, 0x4E1F2D, true);
+      lbl.anchor.set(0.5);
+      lbl.position.set(0, -0.5);
+      t.addChild(lbl);
+
+      if (news && !on) {
+        t.addChild(
+          new PIXI.Graphics()
+            .lineStyle(2, 0xFFFFFF, 1)
+            .beginFill(0xFF3E4D, 1)
+            .drawCircle(tabW / 2 - 12, -tabH / 2 + 8, 6.5)
+            .endFill(),
+        );
+      }
+      t.hitArea = new PIXI.Rectangle(-tabW / 2 - 2, -tabH / 2 - 4, tabW + 4, tabH + 8);
       t.eventMode = 'static';
       t.cursor = 'pointer';
+      t.on('pointerdown', () => t.scale.set(0.95));
+      const up = (): void => { t.scale.set(1); };
+      t.on('pointerup', up);
+      t.on('pointerupoutside', up);
       t.on('pointertap', () => {
         if (this._tab === id) return;
         if (id === 'hidden' && effectiveBond(save, hero.id) <= 0) {
@@ -690,14 +717,14 @@ export class HeroPage extends Page {
     const rightCap = makeText(rightCapStr, 17, 0xF6D996, true);
     rightCap.anchor.set(1, 0.5);
     rightCap.position.set(W - padX, tabY + tabH / 2);
-    const maxCapW = W - padX * 2 - (tabW * 2 + 24);
+    const maxCapW = W - padX * 2 - (tabW * 2 + 28);
     if (rightCap.width > maxCapW) rightCap.scale.set(maxCapW / rightCap.width);
     this._cabinetContent.addChild(rightCap);
 
     // 3. CG 典藏海报网格区域（预留底部送花按钮 + 9 男主轮播坞空间）
     const dockH = 74;
     const ctaH = 62;
-    const gridTop = tabY + tabH + 14;
+    const gridTop = tabY + tabH + 12;
     const gridBottom = bottom - dockH - ctaH - 22;
     const gridH = Math.max(296, gridBottom - gridTop);
 

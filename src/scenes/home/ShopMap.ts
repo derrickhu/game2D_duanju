@@ -8,6 +8,8 @@ import * as PIXI from 'pixi.js';
 import {
   GRAND_CITY_MAP,
   ICONS,
+  LUXURY_TAB_ASSETS,
+  PAGE_LUXURY_ASSETS,
   SHOP_MAP_SPOTS,
   UI_SLICES,
   heroPortraitPath,
@@ -37,7 +39,6 @@ import { BusinessBattleModal } from './BusinessBattleModal';
 import { ShopEquipPickerModal } from './ShopEquipPickerModal';
 import { ShopInteriorPage } from './ShopInteriorPage';
 import { StaffPickerModal, buildStaffBustAvatar } from './StaffPickerModal';
-import { Button } from '@/ui/Button';
 import { BuyModeBar } from '@/ui/BuyModeBar';
 import { drawDiamondStar } from '@/ui/EditorialIcons';
 import { buildLightCurrencyPill, makeBackButton, PAGE_PAD } from '@/ui/Page';
@@ -47,14 +48,18 @@ import {
   COLORS,
   createNineSlice2x,
   drawCreamCard,
-  drawLuxuryPageBg,
   makeDisplayText,
   makeNumText,
   makeStickerSprite,
   makeText,
   verticalGradientTexture,
 } from '@/ui/theme';
-import { applyFit, applyGray, fitCover, gameTexture, isTextureReady, showFigure, whenTextureReady } from '@/utils/assets';
+import { applyFit, applyGray, fitCover, gameTexture, isTextureReady, showFigure, watchTextures, whenTextureReady } from '@/utils/assets';
+
+interface ShopBtnRef {
+  wrap: PIXI.Container;
+  setEnabled: (on: boolean) => void;
+}
 
 type ViewMode = 'map' | 'list';
 
@@ -95,12 +100,12 @@ export class ShopMap extends PIXI.Container {
   private readonly _landmarksLayer = new PIXI.Container();
   private readonly _fxLayer = new PIXI.Container();
   private readonly _mapBottomDock = new PIXI.Container();
-  private _mapActionBtn: Button | null = null;
+  private _mapActionBtn: ShopBtnRef | null = null;
 
   // 次要视图：店铺列表
   private readonly _listWrap = new PIXI.Container();
   private readonly _listScroll = new ScrollView();
-  private readonly _cardButtons = new Map<ShopId, Button>();
+  private readonly _cardButtons = new Map<ShopId, ShopBtnRef>();
 
   // 顶部柔光导航舱
   private readonly _topFrost = new PIXI.Sprite();
@@ -213,9 +218,22 @@ export class ShopMap extends PIXI.Container {
       gameTexture(shopBuildingPath(s.id));
       gameTexture(shopBannerPath(s.id));
     }
-    whenTextureReady(GRAND_CITY_MAP, () => {
-      if (this._isOpen) this._layoutMapWorld();
-    });
+    watchTextures(
+      [
+        GRAND_CITY_MAP,
+        PAGE_LUXURY_ASSETS.shopListBg,
+        LUXURY_TAB_ASSETS.roseActive,
+        LUXURY_TAB_ASSETS.ivoryIdle,
+        UI_SLICES.v16PillIvoryGold,
+        UI_SLICES.v16BtnCtaAmber,
+        UI_SLICES.v16BtnCtaGold,
+      ],
+      () => {
+        if (!this._isOpen) return;
+        this._layoutMapWorld();
+        this.rebuild();
+      },
+    );
 
     this.relayout();
     this._focusOnShop(this._selected, false);
@@ -257,19 +275,42 @@ export class ShopMap extends PIXI.Container {
   relayout(): void {
     const W = Game.logicWidth;
     const H = Game.logicHeight;
-    drawLuxuryPageBg(this._bgLayer, W, H, false);
-
-    const topBarH = this._topOverlayBottom;
-    this._topFrost.width = W;
-    this._topFrost.height = topBarH;
-    this._topFrostBorder.clear()
-      .lineStyle(2, 0xE5C489, 0.92)
-      .moveTo(0, topBarH)
-      .lineTo(W, topBarH);
-
-    this._buildHeader();
+    this._layoutBackdrop(W, H);
     this._layoutMapWorld();
     this.rebuild();
+  }
+
+  private _layoutBackdrop(W: number, H: number): void {
+    for (const c of this._bgLayer.removeChildren()) c.destroy({ children: true });
+    this._bgLayer.addChild(new PIXI.Graphics().beginFill(0x1D120D, 1).drawRect(0, 0, W, H).endFill());
+    const sp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    const apply = (): void => {
+      if (sp.destroyed) return;
+      const tex = gameTexture(PAGE_LUXURY_ASSETS.shopListBg);
+      if (!isTextureReady(tex)) return;
+      sp.texture = tex;
+      applyFit(sp, fitCover(tex.width, tex.height, W, H));
+    };
+    if (isTextureReady(gameTexture(PAGE_LUXURY_ASSETS.shopListBg))) apply();
+    else whenTextureReady(PAGE_LUXURY_ASSETS.shopListBg, apply);
+    this._bgLayer.addChild(sp);
+  }
+
+  private _syncTopChrome(): void {
+    const W = Game.logicWidth;
+    const topBarH = this._topOverlayBottom;
+    const isList = this._mode === 'list';
+    this._topFrost.texture = isList
+      ? verticalGradientTexture(0x22150F, 0x22150F, 0x1A0F0B, 32)
+      : verticalGradientTexture(0xFFFDF8, 0xFCF3E4, 0xF8EAD4, 48);
+    this._topFrost.width = W;
+    this._topFrost.height = topBarH;
+    this._topFrost.alpha = isList ? 0.94 : 0.90;
+    this._topFrostBorder.clear()
+      .lineStyle(1.8, 0xDFB870, isList ? 0.72 : 0.92)
+      .moveTo(0, topBarH)
+      .lineTo(W, topBarH);
+    drawDiamondStar(this._topFrostBorder, W / 2, topBarH, 4.5, 0xF5D488, 0.92);
   }
 
   rebuild(): void {
@@ -280,6 +321,8 @@ export class ShopMap extends PIXI.Container {
     this._mapWrap.visible = this._mode === 'map';
     this._listWrap.visible = this._mode === 'list';
 
+    this._syncTopChrome();
+    this._buildHeader();
     this._refreshCurrencies();
     this._buildToolbar();
 
@@ -437,17 +480,45 @@ export class ShopMap extends PIXI.Container {
 
     const W = Game.logicWidth;
     const topY = this._headerTopY;
+    const isList = this._mode === 'list';
 
-    const back = makeBackButton(() => this.close(), '返回');
-    back.position.set(PAGE_PAD, topY);
+    let back: PIXI.Container;
+    if (isList) {
+      back = new PIXI.Container();
+      const bw = 114;
+      const bh = 46;
+      back.position.set(PAGE_PAD, topY + 6);
+      back.addChild(
+        new PIXI.Graphics()
+          .lineStyle(1.6, 0xDFB870, 0.9)
+          .beginFill(0x2D1B14, 0.92)
+          .drawRoundedRect(0, 0, bw, bh, bh / 2)
+          .endFill(),
+      );
+      const bTxt = makeText('< 返回', 21, 0xFFEBC0, true);
+      bTxt.anchor.set(0.5);
+      bTxt.position.set(bw / 2, bh / 2);
+      back.addChild(bTxt);
+      back.hitArea = new PIXI.Rectangle(-4, -4, bw + 8, bh + 8);
+      back.eventMode = 'static';
+      back.cursor = 'pointer';
+      back.on('pointerdown', () => back.scale.set(0.95));
+      const bUp = (): void => { back.scale.set(1); };
+      back.on('pointerup', bUp);
+      back.on('pointerupoutside', bUp);
+      back.on('pointertap', () => this.close());
+    } else {
+      back = makeBackButton(() => this.close(), '返回');
+      back.position.set(PAGE_PAD, topY);
+    }
     TutorialManager.registerTarget('shop_map.back_btn', back);
 
-    const title = makeText('名下产业', 31, COLORS.ink, true);
+    const title = makeText('名下产业', 31, isList ? 0xFFF2D4 : COLORS.ink, true);
     title.style.letterSpacing = 2;
     title.style.dropShadow = true;
-    title.style.dropShadowColor = 0xFFFFFF;
-    title.style.dropShadowAlpha = 0.95;
-    title.style.dropShadowBlur = 0;
+    title.style.dropShadowColor = isList ? 0x100805 : 0xFFFFFF;
+    title.style.dropShadowAlpha = isList ? 0.85 : 0.95;
+    title.style.dropShadowBlur = isList ? 4 : 0;
     title.style.dropShadowDistance = 1.5;
     title.style.dropShadowAngle = Math.PI / 2;
     title.anchor.set(0.5);
@@ -471,7 +542,7 @@ export class ShopMap extends PIXI.Container {
     if (this._cashTxt.width > 74) this._cashTxt.scale.set(74 / this._cashTxt.width);
   }
 
-  /** 顶部副操控条：主模式『商业版图』默认居首，次要模式『店铺列表』可一键切换 */
+  /** 顶部副操控条：轻奢彩绘 2D 切页标签（商业版图 / 店铺列表）+ v16 商圈竞标胶囊 + 批量切换 */
   private _buildToolbar(): void {
     for (const c of this._toolbarLayer.removeChildren()) c.destroy({ children: true });
     const W = Game.logicWidth;
@@ -484,24 +555,42 @@ export class ShopMap extends PIXI.Container {
     modes.forEach(([m, label], idx) => {
       const active = this._mode === m;
       const tab = new PIXI.Container();
-      const tw = 126;
+      const tw = 132;
       const th = 42;
-      tab.position.set(PAGE_PAD + idx * (tw + 8), barY);
+      tab.position.set(PAGE_PAD + idx * (tw + 8) + tw / 2, barY + th / 2);
 
-      const spec = active
-        ? { path: UI_SLICES.btnSmCoral, pad2x: 16, left2x: 88, top2x: 68, right2x: 88, bottom2x: 68 }
-        : { path: UI_SLICES.btnMdCream, pad2x: 12, left2x: 102, top2x: 70, right2x: 102, bottom2x: 70 };
-      tab.addChild(createNineSlice2x(spec, tw, th, false));
+      if (active) {
+        tab.addChild(
+          new PIXI.Graphics()
+            .beginFill(0xFF8878, 0.22)
+            .drawRoundedRect(-tw / 2 - 2, -th / 2 - 2, tw + 4, th + 4, (th + 4) / 2)
+            .endFill(),
+        );
+      }
+      const tabPath = active ? LUXURY_TAB_ASSETS.roseActive : LUXURY_TAB_ASSETS.ivoryIdle;
+      tab.addChild(
+        createNineSlice2x(
+          { path: tabPath, pad2x: 4, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+          tw,
+          th,
+          true,
+        ),
+      );
 
       const txt = active
-        ? makeDisplayText(label, 18, 0xFFFFFF, 0x8C322B, 3.0)
-        : makeText(label, 18, COLORS.ink, true);
+        ? makeDisplayText(label, 18, 0xFFFDF8, 0x7A1D2A, 2.8)
+        : makeText(label, 18, 0x4E281A, true);
       txt.anchor.set(0.5);
-      txt.position.set(tw / 2, th / 2 - 0.5);
+      txt.position.set(0, -0.5);
       tab.addChild(txt);
 
+      tab.hitArea = new PIXI.Rectangle(-tw / 2, -th / 2 - 2, tw, th + 4);
       tab.eventMode = 'static';
       tab.cursor = 'pointer';
+      tab.on('pointerdown', () => tab.scale.set(0.95));
+      const up = (): void => { tab.scale.set(1); };
+      tab.on('pointerup', up);
+      tab.on('pointerupoutside', up);
       tab.on('pointertap', () => {
         if (this._mode === m) return;
         AudioManager.play('ui_click');
@@ -512,30 +601,33 @@ export class ShopMap extends PIXI.Container {
       this._toolbarLayer.addChild(tab);
     });
 
-    // 中部：商圈冠名竞标战（随 Stage 6 商业资本阶段解锁展示，保持初期顶栏极简清爽）
+    // 中部：商圈冠名竞标战（v16 珠光金边胶囊）
     const save = GameState.save;
     if (isFeatureUnlocked(save, 'side_stock')) {
       const curShop = SHOPS.find((s) => s.id === this._selected) ?? SHOPS[0];
       const areaDef = AREAS.find((a) => a.id === curShop.area) ?? AREAS[0];
       const areaOpen = save.netWorth >= areaDef.unlockNetWorth;
       const crownTier = save.areaCrownLevels?.[areaDef.id] ?? 0;
-      const crownW = 216;
+      const crownW = 204;
       const crownPill = new PIXI.Container();
-      crownPill.position.set(PAGE_PAD + 268, barY);
-      crownPill.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, crownW, 42, 21, {
-        fill: crownTier < 3 && areaOpen ? 0xFFF4E4 : 0xFFFDF8,
-        borderColor: crownTier < 3 && areaOpen ? COLORS.rose : 0xDFB870,
-        borderWidth: 2,
-      }));
+      crownPill.position.set(PAGE_PAD + 280, barY);
+      crownPill.addChild(
+        createNineSlice2x(
+          { path: UI_SLICES.v16PillIvoryGold, pad2x: 4, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+          crownW,
+          42,
+          false,
+        ),
+      );
       const crownStr = !areaOpen
         ? `${areaDef.name}·待开放`
         : crownTier >= 3
           ? `✦ ${areaDef.name}满冠+60%`
           : `✦ ${areaDef.name}竞标 ${crownTier}/3`;
-      const crownTxt = makeText(crownStr, 16, crownTier < 3 && areaOpen ? COLORS.roseDeep : COLORS.goldDeep, true);
+      const crownTxt = makeText(crownStr, 15, crownTier < 3 && areaOpen ? COLORS.roseDeep : COLORS.goldDeep, true);
       crownTxt.anchor.set(0.5);
       crownTxt.position.set(crownW / 2, 21);
-      if (crownTxt.width > crownW - 20) crownTxt.scale.set((crownW - 20) / crownTxt.width);
+      if (crownTxt.width > crownW - 26) crownTxt.scale.set((crownW - 26) / crownTxt.width);
       crownPill.addChild(crownTxt);
       crownPill.eventMode = 'static';
       crownPill.cursor = 'pointer';
@@ -552,8 +644,8 @@ export class ShopMap extends PIXI.Container {
     }
 
     if (isFeatureUnlocked(save, 'buy_mode')) {
-      const buyBar = new BuyModeBar(200, 42, () => this.rebuild());
-      buyBar.position.set(W - PAGE_PAD - 200, barY);
+      const buyBar = new BuyModeBar(198, 42, () => this.rebuild());
+      buyBar.position.set(W - PAGE_PAD - 198, barY);
       this._toolbarLayer.addChild(buyBar);
     }
   }
@@ -784,31 +876,30 @@ export class ShopMap extends PIXI.Container {
     card.eventMode = 'static';
     card.on('pointerdown', (e: PIXI.FederatedPointerEvent) => e.stopPropagation());
 
-    const bgSkin = createNineSlice2x(
-      {
-        path: readyNew ? UI_SLICES.v8CardShopReady : UI_SLICES.v8CardShopBanner,
-        pad2x: 20,
-        left2x: 68,
-        top2x: 68,
-        right2x: 68,
-        bottom2x: 68,
-      },
-      dockW,
-      DOCK_H,
-      false,
-    );
-    card.addChild(bgSkin);
+    // 胡桃古铜丝绒底舱牌 + 2D 香槟双金线 + 居中 ✦ 星芒（与明快海岸沙盘拉开强层级！）
+    const bg = new PIXI.Graphics()
+      .beginFill(0x0D0603, 0.45)
+      .drawRoundedRect(2, 6, dockW - 4, DOCK_H, 24)
+      .endFill()
+      .lineStyle(readyNew ? 2.4 : 1.8, readyNew ? 0xFFE39C : 0xDFB870, 0.96)
+      .beginFill(0x261812, 0.96)
+      .drawRoundedRect(0, 0, dockW, DOCK_H, 24)
+      .endFill()
+      .lineStyle(0.9, 0xF7DFAA, 0.28)
+      .drawRoundedRect(7, 7, dockW - 14, DOCK_H - 14, 18);
+    drawDiamondStar(bg, dockW / 2, 7, 5.5, 0xF5D488, 0.95);
+    card.addChild(bg);
 
-    // 左侧：建筑微缩沙盘底座框（已开业门店点击可直接进店实景！）
+    // 左侧：暖象牙建筑沙盘展示窗（已开业门店点击可直接进店实景！）
     const bx = 14;
-    const by = 13;
+    const by = 14;
     const bw = 164;
-    const bh = DOCK_H - 26;
+    const bh = DOCK_H - 28;
     const pedestalWrap = new PIXI.Container();
     pedestalWrap.position.set(bx, by);
     const pedestalBg = new PIXI.Graphics()
-      .lineStyle(level > 0 ? 2.0 : 1.6, level > 0 ? COLORS.rose : 0xE2C38F, 0.95)
-      .beginFill(0xF8EBD4, 0.95)
+      .lineStyle(level > 0 ? 1.8 : 1.4, level > 0 ? 0xFFE09A : 0xDFB870, 0.92)
+      .beginFill(0xFBF2E4, 0.96)
       .drawRoundedRect(0, 0, bw, bh, 18)
       .endFill();
     pedestalWrap.addChild(pedestalBg);
@@ -872,15 +963,15 @@ export class ShopMap extends PIXI.Container {
 
     const areaName = AREAS.find((a) => a.id === shop.area)?.name ?? '';
     const titleStr = level > 0 ? `${shop.name} · ${shopProductAt(shop, level)}` : `${shop.name} · ${areaName}`;
-    const nameTxt = makeText(titleStr, 23, COLORS.ink, true);
-    nameTxt.position.set(rx, 13);
+    const nameTxt = makeText(titleStr, 23, 0xFFF7E8, true);
+    nameTxt.position.set(rx, 14);
     if (nameTxt.width > rw - 98) nameTxt.scale.set((rw - 98) / nameTxt.width);
     card.addChild(nameTxt);
 
     if (unlocked) {
-      const lvTxt = makeText(level > 0 ? `Lv.${level}` : '待开业', 20, level > 0 ? COLORS.mint : COLORS.roseDeep, true);
+      const lvTxt = makeText(level > 0 ? `Lv.${level}` : '待开业', 20, level > 0 ? 0x7AEAC0 : 0xFF9EA6, true);
       lvTxt.anchor.set(1, 0);
-      lvTxt.position.set(rx + rw, 15);
+      lvTxt.position.set(rx + rw, 16);
       card.addChild(lvTxt);
 
       const count = resolveShopBuyCount(save, shop.id, save.buyMode);
@@ -889,13 +980,13 @@ export class ShopMap extends PIXI.Container {
       const incStr = level > 0
         ? `+¥${formatMoney(curInc)}/秒  →  +¥${formatMoney(nextInc)}`
         : `开业秒伤  +¥${formatMoney(nextInc)}/秒`;
-      const incNode = makeNumText(incStr, 21, 0xB8731E);
-      incNode.position.set(rx, 43);
+      const incNode = makeNumText(incStr, 20, 0xFFE296);
+      incNode.position.set(rx, 45);
       if (incNode.width > rw) incNode.scale.set(rw / incNode.width);
       card.addChild(incNode);
 
       if (level > 0) {
-        // 已开业门店：高颜值可视化「镇店爆品（美食原画）」+「驻店店长（圆框半身像）」双卡槽
+        // 已开业门店：高对比古铜玻璃「镇店爆品」+「驻店店长」双卡槽
         const eqKey = save.equippedRecipes?.[shop.id];
         const eqLv = eqKey ? (save.discoveredRecipes?.[eqKey] ?? 0) : 0;
         const eqRec = eqKey && eqLv > 0 ? resolveRecipe(eqKey, eqLv) : null;
@@ -908,31 +999,33 @@ export class ShopMap extends PIXI.Container {
         const chipH = 54;
         const chipY = 76;
 
-        // 左卡槽：镇店招牌 / 贵宾茶歇（随业态自动适配世界观称谓）
+        // 左卡槽：镇店招牌 / 贵宾茶歇
         const roleMeta = shopRecipeSlotMeta(shop.id);
         const dishSlot = new PIXI.Container();
         dishSlot.position.set(rx, chipY);
-        dishSlot.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, chipW, chipH, 16, {
-          fill: eqRec ? 0xFFF4E4 : 0xFFFDF8,
-          borderColor: eqRec ? COLORS.rose : 0xDFB870,
-          borderWidth: eqRec ? 2.0 : 1.6,
-        }));
+        dishSlot.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.4, eqRec ? 0xFFE09A : 0x9E7B58, eqRec ? 0.92 : 0.62)
+            .beginFill(eqRec ? 0x3A241A : 0x1D110C, 0.92)
+            .drawRoundedRect(0, 0, chipW, chipH, 16)
+            .endFill(),
+        );
         const dIconBg = new PIXI.Graphics()
-          .lineStyle(1.4, eqRec ? COLORS.rose : 0xE2C692, 0.9)
-          .beginFill(0xFFFDF9, 1)
+          .lineStyle(1.2, eqRec ? 0xFFE09A : 0xB8946E, 0.9)
+          .beginFill(0xFFF9EE, 0.96)
           .drawRoundedRect(7, 6, 42, 42, 12)
           .endFill();
         dishSlot.addChild(dIconBg);
         const dIcon = makeStickerSprite(eqRec ? recipeIconPath(eqRec.comboKey) : ICONS.sideLab, 36, 36, true);
         dIcon.position.set(28, 27);
-        if (!eqRec) dIcon.alpha = 0.72;
+        if (!eqRec) dIcon.alpha = 0.78;
         dishSlot.addChild(dIcon);
 
         const labUnlocked = isFeatureUnlocked(save, 'side_lab');
         const dTitle = makeText(
           eqRec ? eqRec.name : labUnlocked ? roleMeta.emptyTitle : '甜品摊 Lv.5 解锁',
           15,
-          eqRec ? COLORS.ink : labUnlocked ? COLORS.roseDeep : COLORS.inkMuted,
+          eqRec ? 0xFFF7E8 : labUnlocked ? 0xFFE29C : 0xA89282,
           true,
         );
         dTitle.position.set(56, 8);
@@ -945,8 +1038,8 @@ export class ShopMap extends PIXI.Container {
               : roleMeta.isCulinary
                 ? '挑选招牌甜点上架'
                 : '高定下午茶招待名流',
-          14,
-          eqRec ? COLORS.roseDeep : COLORS.inkSoft,
+          13,
+          eqRec ? 0xFFAC9C : 0xCCB39E,
           Boolean(eqRec),
         );
         dSub.position.set(56, 29);
@@ -970,11 +1063,13 @@ export class ShopMap extends PIXI.Container {
         // 右卡槽：驻店店长
         const mgrSlot = new PIXI.Container();
         mgrSlot.position.set(rx + chipW + chipGap, chipY);
-        mgrSlot.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, chipW, chipH, 16, {
-          fill: mgrDef ? 0xFFF4E4 : 0xFFFDF8,
-          borderColor: mgrDef ? COLORS.rose : 0xDFB870,
-          borderWidth: mgrDef ? 2.0 : 1.6,
-        }));
+        mgrSlot.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.4, mgrDef ? 0xFFE09A : 0x9E7B58, mgrDef ? 0.92 : 0.62)
+            .beginFill(mgrDef ? 0x3A241A : 0x1D110C, 0.92)
+            .drawRoundedRect(0, 0, chipW, chipH, 16)
+            .endFill(),
+        );
         if (mgrDef && mgrId) {
           const bust = buildStaffBustAvatar(
             mgrId,
@@ -986,22 +1081,22 @@ export class ShopMap extends PIXI.Container {
           mgrSlot.addChild(bust);
         } else {
           const mBg = new PIXI.Graphics()
-            .lineStyle(1.4, 0xE2C692, 0.9)
-            .beginFill(0xFFFDF9, 1)
+            .lineStyle(1.2, 0xB8946E, 0.9)
+            .beginFill(0xFFF9EE, 0.96)
             .drawCircle(28, 27, 21)
             .endFill();
           const mIcon = makeStickerSprite(ICONS.staff, 32, 32, true);
           mIcon.position.set(28, 27);
-          mIcon.alpha = 0.72;
+          mIcon.alpha = 0.78;
           mgrSlot.addChild(mBg, mIcon);
         }
-        const mTitle = makeText(mgrDef ? mgrDef.name : '+ 委任店长', 15, mgrDef ? COLORS.ink : COLORS.roseDeep, true);
+        const mTitle = makeText(mgrDef ? mgrDef.name : '+ 委任店长', 15, mgrDef ? 0xFFF7E8 : 0xFFE29C, true);
         mTitle.position.set(56, 8);
         if (mTitle.width > chipW - 64) mTitle.scale.set((chipW - 64) / mTitle.width);
         const mSubStr = mgrDef
           ? `${mgrDef.specialty === shop.preferredSpecialty ? '✦共振' : '驻店'} +${Math.round((mgrMult - 1) * 100)}%`
           : '选派精英进店';
-        const mSub = makeText(mSubStr, 14, mgrDef ? COLORS.mint : COLORS.inkSoft, Boolean(mgrDef));
+        const mSub = makeText(mSubStr, 13, mgrDef ? 0x7AEAC0 : 0xCCB39E, Boolean(mgrDef));
         mSub.position.set(56, 29);
         if (mSub.width > chipW - 64) mSub.scale.set((chipW - 64) / mSub.width);
         mgrSlot.addChild(mTitle, mSub);
@@ -1016,7 +1111,7 @@ export class ShopMap extends PIXI.Container {
         });
         card.addChild(mgrSlot);
       } else {
-        const synNode = makeText(synergyShort(shop, level), 15, level >= 25 ? COLORS.mint : COLORS.inkSoft, true);
+        const synNode = makeText(synergyShort(shop, level), 15, level >= 25 ? 0x7AEAC0 : 0xD9C2AC, true);
         synNode.position.set(rx, 92);
         if (synNode.width > rw) synNode.scale.set(rw / synNode.width);
         card.addChild(synNode);
@@ -1026,67 +1121,70 @@ export class ShopMap extends PIXI.Container {
       TutorialManager.registerTarget('shop_map.stall_buy_btn', null);
       TutorialManager.registerTarget('shop_map.enter_interior_btn', null);
       if (level > 0) {
-        const enterW = 148;
+        const enterW = 144;
         const upgW = rw - enterW - 10;
-        const enterBtn = new Button({
-          width: enterW,
-          height: 50,
-          variant: 'rose',
-          fontSize: 19,
-          label: '进店经营',
-          onTap: () => this._interiorPage.openShop(shop.id),
-        });
-        enterBtn.position.set(rx + enterW / 2, DOCK_H - 36);
-        card.addChild(enterBtn);
+        const enterBtn = this._buildV16ShopBtn(
+          enterW,
+          50,
+          UI_SLICES.v16BtnCtaAmber,
+          '进店经营',
+          18,
+          0x6E1B16,
+          () => this._interiorPage.openShop(shop.id),
+        );
+        enterBtn.wrap.position.set(rx + enterW / 2, DOCK_H - 36);
+        card.addChild(enterBtn.wrap);
         if (shop.id === 'stall') {
-          TutorialManager.registerTarget('shop_map.enter_interior_btn', enterBtn);
+          TutorialManager.registerTarget('shop_map.enter_interior_btn', enterBtn.wrap);
         }
 
         const btnLabel = count > 1
           ? `连升+${count} · ¥${formatMoney(cost)}`
           : `升级 · ¥${formatMoney(cost)}`;
-        const btn = new Button({
-          width: upgW,
-          height: 50,
-          variant: 'mint',
-          fontSize: 19,
-          label: btnLabel,
-          onTap: () => this._buy(shop.id),
-        });
+        const btn = this._buildV16ShopBtn(
+          upgW,
+          50,
+          UI_SLICES.v16BtnCtaGold,
+          btnLabel,
+          18,
+          0x7A4808,
+          () => this._buy(shop.id),
+        );
         btn.setEnabled(save.money >= cost);
-        btn.position.set(rx + enterW + 10 + upgW / 2, DOCK_H - 36);
-        card.addChild(btn);
+        btn.wrap.position.set(rx + enterW + 10 + upgW / 2, DOCK_H - 36);
+        card.addChild(btn.wrap);
         this._mapActionBtn = btn;
       } else {
-        const btn = new Button({
-          width: rw,
-          height: 50,
-          variant: 'rose',
-          fontSize: 20,
-          label: `新店开业 · ¥${formatMoney(cost)}`,
-          onTap: () => this._buy(shop.id),
-        });
+        const btn = this._buildV16ShopBtn(
+          rw,
+          50,
+          UI_SLICES.v16BtnCtaAmber,
+          `✦ 新店开业 · ¥${formatMoney(cost)}`,
+          19,
+          0x6E1B16,
+          () => this._buy(shop.id),
+        );
         btn.setEnabled(save.money >= cost);
-        btn.position.set(rx + rw / 2, DOCK_H - 36);
-        card.addChild(btn);
+        btn.wrap.position.set(rx + rw / 2, DOCK_H - 36);
+        card.addChild(btn.wrap);
         this._mapActionBtn = btn;
         if (shop.id === 'stall') {
-          TutorialManager.registerTarget('shop_map.stall_buy_btn', btn);
+          TutorialManager.registerTarget('shop_map.stall_buy_btn', btn.wrap);
         }
       }
     } else {
-      const needTxt = makeText(`解锁门槛：身价达到 ¥${formatMoney(shop.unlockNetWorth)}`, 18, COLORS.inkSoft, true);
+      const needTxt = makeText(`解锁门槛：身价达到 ¥${formatMoney(shop.unlockNetWorth)}`, 18, 0xE2CBB6, true);
       needTxt.position.set(rx, 54);
       if (needTxt.width > rw) needTxt.scale.set(rw / needTxt.width);
       card.addChild(needTxt);
 
-      const bar = new ProgressBar(rw, 22, COLORS.mint, 0xE7D7C0, 0.95);
+      const bar = new ProgressBar(rw, 18, 0xE59B4E, 0x3F2A1F, 0.95);
       bar.progress = save.netWorth / Math.max(1, shop.unlockNetWorth);
       bar.position.set(rx, 92);
       card.addChild(bar);
 
-      const progTxt = makeText(`当前 ¥${formatMoney(save.netWorth)} / ¥${formatMoney(shop.unlockNetWorth)}`, 15, COLORS.inkSoft, true);
-      progTxt.position.set(rx, 122);
+      const progTxt = makeText(`当前 ¥${formatMoney(save.netWorth)} / ¥${formatMoney(shop.unlockNetWorth)}`, 15, 0xF2D59B, true);
+      progTxt.position.set(rx, 120);
       card.addChild(progTxt);
     }
 
@@ -1120,20 +1218,18 @@ export class ShopMap extends PIXI.Container {
     const readyNew = unlocked && level === 0;
 
     const card = new PIXI.Container();
-    const bgSkin = createNineSlice2x(
-      {
-        path: readyNew ? UI_SLICES.v8CardShopReady : UI_SLICES.v8CardShopBanner,
-        pad2x: 20,
-        left2x: 68,
-        top2x: 68,
-        right2x: 68,
-        bottom2x: 68,
-      },
-      CARD_W,
-      CARD_H,
-      false,
+    card.addChild(
+      new PIXI.Graphics()
+        .beginFill(0x0D0603, 0.42)
+        .drawRoundedRect(2, 6, CARD_W - 4, CARD_H, 22)
+        .endFill()
+        .lineStyle(readyNew ? 2.2 : 1.5, readyNew ? 0xFFE39C : unlocked ? 0xDFB870 : 0x7A5C48, readyNew ? 1 : 0.72)
+        .beginFill(unlocked ? 0x2B1B14 : 0x20140F, 0.96)
+        .drawRoundedRect(0, 0, CARD_W, CARD_H, 22)
+        .endFill()
+        .lineStyle(0.9, 0xF7DFAA, 0.22)
+        .drawRoundedRect(6, 6, CARD_W - 12, CARD_H - 12, 16),
     );
-    card.addChild(bgSkin);
 
     const px = 12;
     const py = 12;
@@ -1257,12 +1353,12 @@ export class ShopMap extends PIXI.Container {
     const rx = 324;
     const rw = CARD_W - 20 - rx;
 
-    const nameTxt = makeText(shop.name, 25, COLORS.ink, true);
+    const nameTxt = makeText(shop.name, 25, unlocked ? 0xFFF7E8 : 0xB89F8F, true);
     nameTxt.position.set(rx, 15);
     card.addChild(nameTxt);
 
     if (unlocked) {
-      const lvTxt = makeText(level > 0 ? `Lv.${level}` : '新店待开业', 20, level > 0 ? COLORS.mint : COLORS.roseDeep, true);
+      const lvTxt = makeText(level > 0 ? `Lv.${level}` : '新店待开业', 20, level > 0 ? 0x7AEAC0 : 0xFF9EA6, true);
       lvTxt.anchor.set(1, 0);
       lvTxt.position.set(rx + rw, 19);
       card.addChild(lvTxt);
@@ -1272,7 +1368,7 @@ export class ShopMap extends PIXI.Container {
       const nextInc = shopIncomeIn(save, shop.id, level + count);
       const displayInc = level > 0 ? curInc : nextInc;
 
-      const incNum = makeNumText(`+¥${formatMoney(displayInc)}/秒`, 26, 0xB8731E);
+      const incNum = makeNumText(`+¥${formatMoney(displayInc)}/秒`, 25, 0xFFE296);
       incNum.position.set(rx, 48);
       if (incNum.width > rw) incNum.scale.set(rw / incNum.width);
       card.addChild(incNum);
@@ -1288,18 +1384,20 @@ export class ShopMap extends PIXI.Container {
         // 列表卡快捷槽1：镇店招牌 / 贵宾茶歇
         const dPill = new PIXI.Container();
         dPill.position.set(rx, pY);
-        dPill.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, pW, pH, 14, {
-          fill: eqListRec ? 0xFFF4E4 : 0xFFFDF8,
-          borderColor: eqListRec ? COLORS.rose : 0xDFB870,
-          borderWidth: 1.6,
-        }));
-        const dIc = makeStickerSprite(eqListRec ? recipeIconPath(eqListRec.comboKey) : ICONS.sideLab, 30, 30, true);
+        dPill.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.3, eqListRec ? 0xFFE09A : 0x9E7B58, eqListRec ? 0.9 : 0.62)
+            .beginFill(eqListRec ? 0x3D261C : 0x1E120D, 0.92)
+            .drawRoundedRect(0, 0, pW, pH, 14)
+            .endFill(),
+        );
+        const dIc = makeStickerSprite(eqListRec ? recipeIconPath(eqListRec.comboKey) : ICONS.sideLab, 28, 28, true);
         dIc.position.set(22, pH / 2);
-        if (!eqListRec) dIc.alpha = 0.72;
+        if (!eqListRec) dIc.alpha = 0.80;
         const dLb = makeText(
           eqListRec ? eqListRec.name : `+ ${listRoleMeta.roleTag}`,
           14,
-          eqListRec ? COLORS.roseDeep : COLORS.inkSoft,
+          eqListRec ? 0xFFE4A6 : 0xDBC2AC,
           true,
         );
         dLb.position.set(42, 10);
@@ -1320,22 +1418,24 @@ export class ShopMap extends PIXI.Container {
         // 列表卡快捷槽2：驻店店长
         const mPill = new PIXI.Container();
         mPill.position.set(rx + pW + pGap, pY);
-        mPill.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, pW, pH, 14, {
-          fill: mgrDef ? 0xFFF4E4 : 0xFFFDF8,
-          borderColor: mgrDef ? COLORS.rose : 0xDFB870,
-          borderWidth: 1.6,
-        }));
+        mPill.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.3, mgrDef ? 0xFFE09A : 0x9E7B58, mgrDef ? 0.9 : 0.62)
+            .beginFill(mgrDef ? 0x3D261C : 0x1E120D, 0.92)
+            .drawRoundedRect(0, 0, pW, pH, 14)
+            .endFill(),
+        );
         if (mgrDef && mgrId) {
           const av = buildStaffBustAvatar(mgrId, 30, COLORS.rose, true);
           av.position.set(22, pH / 2);
           mPill.addChild(av);
         } else {
-          const avIc = makeStickerSprite(ICONS.staff, 28, 28, true);
+          const avIc = makeStickerSprite(ICONS.staff, 26, 26, true);
           avIc.position.set(22, pH / 2);
-          avIc.alpha = 0.72;
+          avIc.alpha = 0.80;
           mPill.addChild(avIc);
         }
-        const mLb = makeText(mgrDef ? `店长:${mgrDef.name}` : '+ 派店长', 14, mgrDef ? COLORS.roseDeep : COLORS.inkSoft, true);
+        const mLb = makeText(mgrDef ? `店长:${mgrDef.name}` : '+ 派店长', 14, mgrDef ? 0x7AEAC0 : 0xDBC2AC, true);
         mLb.position.set(42, 10);
         if (mLb.width > pW - 48) mLb.scale.set((pW - 48) / mLb.width);
         mPill.addChild(mLb);
@@ -1351,7 +1451,7 @@ export class ShopMap extends PIXI.Container {
         });
         card.addChild(mPill);
       } else {
-        const synTxt = makeText(synergyShort(shop, level), 15, level >= 25 ? COLORS.mint : COLORS.inkSoft, true);
+        const synTxt = makeText(synergyShort(shop, level), 15, level >= 25 ? 0x7AEAC0 : 0xD9C2AC, true);
         synTxt.position.set(rx, 92);
         if (synTxt.width > rw) synTxt.scale.set(rw / synTxt.width);
         card.addChild(synTxt);
@@ -1361,75 +1461,119 @@ export class ShopMap extends PIXI.Container {
       if (level > 0) {
         const enterW = 114;
         const upgW = rw - enterW - 8;
-        const enterBtn = new Button({
-          width: enterW,
-          height: 50,
-          variant: 'rose',
-          fontSize: 18,
-          label: '进店经营',
-          onTap: () => {
+        const enterBtn = this._buildV16ShopBtn(
+          enterW,
+          48,
+          UI_SLICES.v16BtnCtaAmber,
+          '进店经营',
+          17,
+          0x6E1B16,
+          () => {
             if (this._listScroll.dragging) return;
             this._selected = shop.id;
             this._interiorPage.openShop(shop.id);
           },
-        });
-        enterBtn.position.set(rx + enterW / 2, CARD_H - 37);
-        card.addChild(enterBtn);
+        );
+        enterBtn.wrap.position.set(rx + enterW / 2, CARD_H - 36);
+        card.addChild(enterBtn.wrap);
 
         const btnLabel = count > 1
           ? `连升+${count} · ¥${formatMoney(cost)}`
           : `升级 · ¥${formatMoney(cost)}`;
-        const btn = new Button({
-          width: upgW,
-          height: 50,
-          variant: 'mint',
-          fontSize: 19,
-          label: btnLabel,
-          onTap: () => {
+        const btn = this._buildV16ShopBtn(
+          upgW,
+          48,
+          UI_SLICES.v16BtnCtaGold,
+          btnLabel,
+          18,
+          0x7A4808,
+          () => {
             if (this._listScroll.dragging) return;
             this._selected = shop.id;
             this._buy(shop.id);
           },
-        });
+        );
         btn.setEnabled(save.money >= cost);
-        btn.position.set(rx + enterW + 8 + upgW / 2, CARD_H - 37);
-        card.addChild(btn);
+        btn.wrap.position.set(rx + enterW + 8 + upgW / 2, CARD_H - 36);
+        card.addChild(btn.wrap);
         this._cardButtons.set(shop.id, btn);
       } else {
-        const btn = new Button({
-          width: rw,
-          height: 50,
-          variant: 'rose',
-          fontSize: 20,
-          label: `新店开业 · ¥${formatMoney(cost)}`,
-          onTap: () => {
+        const btn = this._buildV16ShopBtn(
+          rw,
+          48,
+          UI_SLICES.v16BtnCtaAmber,
+          `✦ 新店开业 · ¥${formatMoney(cost)}`,
+          19,
+          0x6E1B16,
+          () => {
             if (this._listScroll.dragging) return;
             this._selected = shop.id;
             this._buy(shop.id);
           },
-        });
+        );
         btn.setEnabled(save.money >= cost);
-        btn.position.set(rx + rw / 2, CARD_H - 37);
-        card.addChild(btn);
+        btn.wrap.position.set(rx + rw / 2, CARD_H - 36);
+        card.addChild(btn.wrap);
         this._cardButtons.set(shop.id, btn);
       }
     } else {
-      const needTxt = makeText(`解锁条件：身价达 ¥${formatMoney(shop.unlockNetWorth)}`, 18, COLORS.inkSoft, true);
+      const needTxt = makeText(`解锁条件：身价达 ¥${formatMoney(shop.unlockNetWorth)}`, 18, 0xDFC8B4, true);
       needTxt.position.set(rx, 60);
       if (needTxt.width > rw) needTxt.scale.set(rw / needTxt.width);
       card.addChild(needTxt);
 
-      const bar = new ProgressBar(rw, 22, COLORS.mint, 0xE7D7C0, 0.95);
+      const bar = new ProgressBar(rw, 18, 0xE59B4E, 0x3F2A1F, 0.95);
       bar.progress = save.netWorth / Math.max(1, shop.unlockNetWorth);
       bar.position.set(rx, 98);
       card.addChild(bar);
 
-      const progTxt = makeText(`¥${formatMoney(save.netWorth)} / ¥${formatMoney(shop.unlockNetWorth)}`, 15, COLORS.inkSoft, true);
-      progTxt.position.set(rx, 130);
+      const progTxt = makeText(`¥${formatMoney(save.netWorth)} / ¥${formatMoney(shop.unlockNetWorth)}`, 15, 0xF2D59B, true);
+      progTxt.position.set(rx, 126);
       card.addChild(progTxt);
     }
 
     return card;
+  }
+
+  private _buildV16ShopBtn(
+    w: number,
+    h: number,
+    slicePath: string,
+    label: string,
+    fontSize: number,
+    strokeCol: number,
+    onTap: () => void,
+  ): ShopBtnRef {
+    const wrap = new PIXI.Container();
+    wrap.addChild(
+      createNineSlice2x(
+        { path: slicePath, pad2x: 8, left2x: 80, top2x: 42, right2x: 80, bottom2x: 42 },
+        w,
+        h,
+        true,
+      ),
+    );
+    const txt = makeDisplayText(label, fontSize, 0xFFFDF8, strokeCol, 3.2);
+    txt.anchor.set(0.5);
+    txt.position.set(0, -1);
+    if (txt.width > w - 22) txt.scale.set((w - 22) / txt.width);
+    wrap.addChild(txt);
+    wrap.hitArea = new PIXI.Rectangle(-w / 2, -h / 2, w, h);
+    wrap.eventMode = 'static';
+    wrap.cursor = 'pointer';
+    let enabled = true;
+    wrap.on('pointerdown', () => { if (enabled) wrap.scale.set(0.95); });
+    const up = (): void => { wrap.scale.set(1); };
+    wrap.on('pointerup', up);
+    wrap.on('pointerupoutside', up);
+    wrap.on('pointertap', () => onTap());
+    return {
+      wrap,
+      setEnabled: (on: boolean) => {
+        enabled = on;
+        wrap.alpha = on ? 1 : 0.48;
+      },
+    };
   }
 
   private _spawnUpgradeSparkles(id: ShopId): void {

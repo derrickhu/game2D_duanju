@@ -555,3 +555,32 @@ export const BATTLE_ASSETS = {
     syndicate: 'subpkg_images/v18_rival_syndicate.jpg',
   },
 } as const;
+
+/** 全游统一轻奢 2D 珐琅丝绒切页标签切片（scene_ 前缀走 CDN，9-slice 规格同 v16Pill） */
+export const LUXURY_TAB_ASSETS = {
+  roseActive: 'subpkg_images/scene_ui_tab_rose_active.png',
+  plumActive: 'subpkg_images/scene_ui_tab_plum_active.png',
+  tealActive: 'subpkg_images/scene_ui_tab_teal_active.png',
+  ivoryIdle: 'subpkg_images/scene_ui_tab_ivory_idle.png',
+} as const;
+
+/** 底栏四大页面专属分层高定底图（衣橱梅紫 / 店员孔雀青 / 剧场曜石红 / 产业胡桃古铜，全走 CDN） */
+export const PAGE_LUXURY_ASSETS = {
+  outfitCabinetBg: 'subpkg_images/scene_outfit_cabinet_bg.jpg',
+  staffBg: 'subpkg_images/scene_staff_bg.jpg',
+  storyBg: 'subpkg_images/scene_story_bg.jpg',
+  shopListBg: 'subpkg_images/scene_shop_list_bg.jpg',
+} as const;
+
+/** 逆袭剧场 0~8 章专属韩漫剧照海报（复用包内原画，零体积负担） */
+export const CHAPTER_POSTERS: readonly string[] = [
+  'subpkg_images/cg_fujingshen_b1.jpg',
+  'subpkg_images/v10_scene_tee.jpg',
+  'subpkg_images/v10_scene_shirt.jpg',
+  'subpkg_images/cg_fujingshen_b2.jpg',
+  'subpkg_images/cg_shenyan_b1.jpg',
+  'subpkg_images/cg_fujingshen_b3.jpg',
+  'subpkg_images/cg_fujingshen_b4.jpg',
+  'subpkg_images/v13_scene_crimson_gown.jpg',
+  'subpkg_images/v15_palace_tier10.jpg',
+];

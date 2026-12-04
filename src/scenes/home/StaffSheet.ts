@@ -1,11 +1,18 @@
 /**
- * 店员页（v7 高定双金线雕花卡 + 珠光顶栏货币胶囊 + 零 Emoji 精修版）：
- * - 顶栏统一采用珠光暖白双货币胶囊 (`buildLightCurrencyPill`)，告别单薄文字块；
- * - 城区切换采用丝缎胶囊，团建面板与店员卡全部升级为 @2x 双金线柔光雕花牌 (`v7_card_couture_plaque`)；
- * - ★3 解锁「日常拍立得」，★5 解锁「专属私藏」，字号加大、彻底移除廉价系统 Emoji！
+ * 精英店员页（`StaffSheet` · 孔雀青黛丝绒人才廊 × 彩绘 2D 城区标签 × 大幅高定肖像卡重构版）：
+ * - 全幅「香槟天窗 × 深孔雀青黛丝绒」专属色系（#122E38），与可可/祖母绿/午夜蓝/酒红/梅紫/曜石红彻底区分；
+ * - 顶部 6 大城区切换升级为轻盈高对比 2D 彩绘珐琅标签（选中孔雀碧青 / 可选亮珍珠香槟 / 未开暗青玻璃）；
+ * - 2×2 店员卡改为「暖象牙摄影棚立绘窗 + 深青黛丝绒底座 + v16 立体鎏金录用/升级钮」，未开业店员保持实心冷灰真剪影。
  */
 import * as PIXI from 'pixi.js';
-import { ICONS, SHOP_ICONS, UI_SLICES, staffFigurePath } from '@/data/art';
+import {
+  ICONS,
+  LUXURY_TAB_ASSETS,
+  PAGE_LUXURY_ASSETS,
+  SHOP_ICONS,
+  UI_SLICES,
+  staffFigurePath,
+} from '@/data/art';
 import { MAX_STAR, STAFF_BALANCE } from '@/data/balance';
 import { SPECIALTY_META, STAFF, type StaffDef, type StaffId } from '@/data/staff';
 import { AREAS, SHOPS, shopById, type AreaId } from '@/data/world';
@@ -20,37 +27,54 @@ import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
 import { TutorialManager } from '@/managers/TutorialManager';
 import {
-  areaStaffMultiplier, resolveStaffBuyCount, staffIncomeIn,
-  staffInArea, staffStar, staffUpgradeCost, staffUpgradeCostN,
+  areaStaffMultiplier,
+  resolveStaffBuyCount,
+  staffIncomeIn,
+  staffInArea,
+  staffStar,
+  staffUpgradeCost,
+  staffUpgradeCostN,
 } from '@/sim/economy';
 import { isFeatureUnlocked } from '@/sim/featureUnlocks';
 import { formatMoney } from '@/sim/format';
 import { isStaffAvailable } from '@/sim/unlocks';
-import { Button } from '@/ui/Button';
 import { BuyModeBar } from '@/ui/BuyModeBar';
-import { buildLightCurrencyPill, makeBackButton, PAGE_PAD } from '@/ui/Page';
+import { drawDiamondStar } from '@/ui/EditorialIcons';
+import { buildLightCurrencyPill, PAGE_PAD } from '@/ui/Page';
 import {
   COLORS,
   createNineSlice2x,
-  drawLuxuryPageBg,
   drawStars,
-  makeCouturePlaque,
+  makeDisplayText,
   makeNumText,
   makeStickerSprite,
   makeText,
 } from '@/ui/theme';
-import { applySilhouette, gameTexture, isTextureReady, whenTextureReady } from '@/utils/assets';
+import {
+  applyFit,
+  applySilhouette,
+  fitCover,
+  gameTexture,
+  isTextureReady,
+  watchTextures,
+  whenTextureReady,
+} from '@/utils/assets';
 import { HirePopup } from './HirePopup';
 import { StaffPickerModal } from './StaffPickerModal';
 import { StaffPolaroidModal } from './StaffPolaroidModal';
 
 const TOP_H = 58;
-const TAB_H = 48;
-const TEAM_H = 84;
+const TAB_H = 44;
+const TEAM_H = 74;
 const GAP = 16;
 const PAD = PAGE_PAD;
-const INFO_H = 180;
+const PLINTH_H = 164;
 const CARD_STARS = [3, 5] as const;
+
+interface StaffActionRef {
+  wrap: PIXI.Container;
+  setEnabled: (on: boolean) => void;
+}
 
 function shopsOf(area: AreaId): Set<string> {
   return new Set(SHOPS.filter((s) => s.area === area).map((s) => s.id));
@@ -64,7 +88,9 @@ function staffOf(area: AreaId): StaffDef[] {
 /** 有人能新录用时，底栏入口亮红点 */
 export function staffHasAffordable(): boolean {
   const save = GameState.save;
-  return STAFF.some((s) => isStaffAvailable(save, s.id) && (save.staff[s.id] ?? 0) === 0 && save.money >= staffUpgradeCost(s.id, 0));
+  return STAFF.some(
+    (s) => isStaffAvailable(save, s.id) && (save.staff[s.id] ?? 0) === 0 && save.money >= staffUpgradeCost(s.id, 0),
+  );
 }
 
 export class StaffSheet extends PIXI.Container {
@@ -77,7 +103,7 @@ export class StaffSheet extends PIXI.Container {
   private readonly _roseTxt = makeNumText('0', 20, COLORS.ink);
   private readonly _moneyTxt = makeNumText('0', 20, COLORS.ink);
   private readonly _popup = new HirePopup();
-  private readonly _buttons = new Map<StaffId, Button>();
+  private readonly _buttons = new Map<StaffId, StaffActionRef>();
   private readonly _onOpenDispatch?: () => void;
   private _area: AreaId = 'oldstreet';
   private _isOpen = false;
@@ -109,6 +135,17 @@ export class StaffSheet extends PIXI.Container {
     this._area = this._defaultArea();
     AudioManager.play('ui_open');
     AudioManager.playBgm('romance');
+    watchTextures(
+      [
+        PAGE_LUXURY_ASSETS.staffBg,
+        LUXURY_TAB_ASSETS.tealActive,
+        LUXURY_TAB_ASSETS.ivoryIdle,
+        UI_SLICES.v16BtnCtaAmber,
+        UI_SLICES.v16BtnCtaGold,
+        ...STAFF.map((s) => staffFigurePath(s.id)),
+      ],
+      () => { if (this._isOpen) this.rebuild(); },
+    );
     this.relayout();
     TweenManager.cancelTarget(this);
     this.alpha = 0;
@@ -154,10 +191,28 @@ export class StaffSheet extends PIXI.Container {
   }
 
   relayout(): void {
-    drawLuxuryPageBg(this._bgLayer, Game.logicWidth, Game.logicHeight, false);
+    this._layoutBackdrop();
     this._buildTop();
     this.rebuild();
     if (this._popup.isOpen) this._popup.relayout();
+  }
+
+  private _layoutBackdrop(): void {
+    for (const c of this._bgLayer.removeChildren()) c.destroy({ children: true });
+    const W = Game.logicWidth;
+    const H = Game.logicHeight;
+    this._bgLayer.addChild(new PIXI.Graphics().beginFill(0x0E252F, 1).drawRect(0, 0, W, H).endFill());
+    const sp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    const apply = (): void => {
+      if (sp.destroyed) return;
+      const tex = gameTexture(PAGE_LUXURY_ASSETS.staffBg);
+      if (!isTextureReady(tex)) return;
+      sp.texture = tex;
+      applyFit(sp, fitCover(tex.width, tex.height, W, H));
+    };
+    if (isTextureReady(gameTexture(PAGE_LUXURY_ASSETS.staffBg))) apply();
+    else whenTextureReady(PAGE_LUXURY_ASSETS.staffBg, apply);
+    this._bgLayer.addChild(sp);
   }
 
   private _defaultArea(): AreaId {
@@ -177,20 +232,42 @@ export class StaffSheet extends PIXI.Container {
     for (const c of this._moneyWrap.removeChildren()) c.destroy({ children: true });
     this._moneyWrap.parent?.removeChild(this._moneyWrap);
     for (const c of this._top.removeChildren()) c.destroy({ children: true });
+    const W = Game.logicWidth;
     const y = this._headerTopY;
 
-    const back = makeBackButton(() => this.close(), '返回');
-    back.position.set(PAD, y);
+    // 深孔雀青金边返回胶囊（高对比暗夜风）
+    const back = new PIXI.Container();
+    const bw = 114;
+    const bh = 46;
+    back.position.set(PAD, y + 6);
+    back.addChild(
+      new PIXI.Graphics()
+        .lineStyle(1.6, 0xDFB870, 0.9)
+        .beginFill(0x163846, 0.92)
+        .drawRoundedRect(0, 0, bw, bh, bh / 2)
+        .endFill(),
+    );
+    const bTxt = makeText('< 返回', 21, 0xFFEBC0, true);
+    bTxt.anchor.set(0.5);
+    bTxt.position.set(bw / 2, bh / 2);
+    back.addChild(bTxt);
+    back.hitArea = new PIXI.Rectangle(-4, -4, bw + 8, bh + 8);
+    back.eventMode = 'static';
+    back.cursor = 'pointer';
+    back.on('pointerdown', () => back.scale.set(0.95));
+    const bUp = (): void => { back.scale.set(1); };
+    back.on('pointerup', bUp);
+    back.on('pointerupoutside', bUp);
+    back.on('pointertap', () => this.close());
     TutorialManager.registerTarget('staff_sheet.back_btn', back);
 
-    const title = makeText('精英店员', 31, COLORS.ink, true);
-    title.style.letterSpacing = 2;
+    const title = makeText('精英店员', 31, 0xFFF2D4, true);
+    title.style.letterSpacing = 2.5;
     title.style.dropShadow = true;
-    title.style.dropShadowColor = 0xFFFFFF;
-    title.style.dropShadowAlpha = 0.92;
-    title.style.dropShadowBlur = 0;
+    title.style.dropShadowColor = 0x071820;
+    title.style.dropShadowAlpha = 0.85;
+    title.style.dropShadowBlur = 4;
     title.style.dropShadowDistance = 1.5;
-    title.style.dropShadowAngle = Math.PI / 2;
     title.anchor.set(0.5);
     title.position.set(264, y + TOP_H / 2);
 
@@ -199,12 +276,14 @@ export class StaffSheet extends PIXI.Container {
     rosePill.position.set(0, 0);
     cashPill.position.set(136, 0);
     this._moneyWrap.addChild(rosePill, cashPill);
-    this._moneyWrap.position.set(Game.logicWidth - PAD - 292, y + (TOP_H - 44) / 2);
+    this._moneyWrap.position.set(W - PAD - 292, y + (TOP_H - 44) / 2);
 
+    // 纤细香槟金分割线 + 居中星芒
     const sep = new PIXI.Graphics()
-      .lineStyle(1.4, 0xEAD7B9, 0.9)
+      .lineStyle(1.2, 0xDFB870, 0.45)
       .moveTo(PAD, y + TOP_H + 8)
-      .lineTo(Game.logicWidth - PAD, y + TOP_H + 8);
+      .lineTo(W - PAD, y + TOP_H + 8);
+    drawDiamondStar(sep, W / 2, y + TOP_H + 8, 4.5, 0xF5D488, 0.88);
 
     this._top.addChild(back, title, this._moneyWrap, sep);
     this._refreshMoney();
@@ -219,42 +298,84 @@ export class StaffSheet extends PIXI.Container {
     if (this._moneyTxt.width > 74) this._moneyTxt.scale.set(74 / this._moneyTxt.width);
   }
 
+  /** 6 大城区 2D 彩绘珐琅切页标签 */
   private _buildTabs(): void {
     for (const c of this._tabs.removeChildren()) c.destroy({ children: true });
     const W = Game.logicWidth;
     const save = GameState.save;
-    const y = this._headerTopY + TOP_H + 16;
-    const w = (W - PAD * 2 - 10 * (AREAS.length - 1)) / AREAS.length;
+    const y = this._headerTopY + TOP_H + 18;
+    const gap = 8;
+    const w = (W - PAD * 2 - gap * (AREAS.length - 1)) / AREAS.length;
+
     AREAS.forEach((area, i) => {
       const staff = staffOf(area.id);
       const open = staff.some((s) => isStaffAvailable(save, s.id));
       const selected = area.id === this._area;
       const tab = new PIXI.Container();
+      tab.position.set(PAD + i * (w + gap) + w / 2, y + TAB_H / 2);
 
-      const spec = selected
-        ? { path: UI_SLICES.btnSmCoral, pad2x: 20, left2x: 88, top2x: 68, right2x: 88, bottom2x: 68 }
-        : open
-          ? { path: UI_SLICES.btnMdCream, pad2x: 12, left2x: 102, top2x: 70, right2x: 102, bottom2x: 70 }
-          : { path: UI_SLICES.btnMdDisabled, pad2x: 12, left2x: 102, top2x: 70, right2x: 102, bottom2x: 70 };
-      tab.addChild(createNineSlice2x(spec, w, TAB_H, false));
-
-      const label = makeText(area.name, 19, selected ? COLORS.white : open ? COLORS.ink : COLORS.inkMuted, true);
       if (selected) {
-        label.style.stroke = 0x8C322B;
-        label.style.strokeThickness = 3.2;
-        label.style.lineJoin = 'round';
+        tab.addChild(
+          new PIXI.Graphics()
+            .beginFill(0x5AE0D6, 0.24)
+            .drawRoundedRect(-w / 2 - 2, -TAB_H / 2 - 2, w + 4, TAB_H + 4, (TAB_H + 4) / 2)
+            .endFill(),
+        );
+        tab.addChild(
+          createNineSlice2x(
+            { path: LUXURY_TAB_ASSETS.tealActive, pad2x: 4, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+            w,
+            TAB_H,
+            true,
+          ),
+        );
+      } else if (open) {
+        tab.addChild(
+          createNineSlice2x(
+            { path: LUXURY_TAB_ASSETS.ivoryIdle, pad2x: 4, left2x: 68, top2x: 24, right2x: 68, bottom2x: 24 },
+            w,
+            TAB_H,
+            true,
+          ),
+        );
+      } else {
+        tab.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.2, 0x7BA2AE, 0.52)
+            .beginFill(0x14313E, 0.84)
+            .drawRoundedRect(-w / 2, -TAB_H / 2, w, TAB_H, TAB_H / 2)
+            .endFill(),
+        );
       }
+
+      const label = selected
+        ? makeDisplayText(area.name, 17, 0xFFFDF8, 0x0A3D44, 2.8)
+        : makeText(area.name, 17, open ? 0x113A44 : 0x8DB1BC, true);
       label.anchor.set(0.5);
-      label.position.set(w / 2, TAB_H / 2 - 0.5);
+      label.position.set(0, -0.5);
+      if (label.width > w - 16) label.scale.set((w - 16) / label.width);
       tab.addChild(label);
 
-      const pending = staff.some((s) => isStaffAvailable(save, s.id) && !(save.staff[s.id] ?? 0) && save.money >= staffUpgradeCost(s.id, 0));
+      const pending = staff.some(
+        (s) => isStaffAvailable(save, s.id) && !(save.staff[s.id] ?? 0) && save.money >= staffUpgradeCost(s.id, 0),
+      );
       if (pending && !selected) {
-        tab.addChild(new PIXI.Graphics().lineStyle(2, 0xFFFFFF).beginFill(0xF0554D).drawCircle(w - 12, 10, 6).endFill());
+        tab.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.8, 0xFFFFFF)
+            .beginFill(0xFF424E)
+            .drawCircle(w / 2 - 10, -TAB_H / 2 + 7, 5.5)
+            .endFill(),
+        );
       }
-      tab.position.set(PAD + i * (w + 10), y);
+
+      tab.hitArea = new PIXI.Rectangle(-w / 2, -TAB_H / 2 - 2, w, TAB_H + 4);
       tab.eventMode = 'static';
       tab.cursor = 'pointer';
+      tab.on('pointerdown', () => tab.scale.set(0.95));
+      const up = (): void => { tab.scale.set(1); };
+      tab.on('pointerup', up);
+      tab.on('pointerupoutside', up);
       tab.on('pointertap', () => {
         if (this._area === area.id) return;
         AudioManager.play('ui_click');
@@ -265,56 +386,67 @@ export class StaffSheet extends PIXI.Container {
     });
   }
 
+  /** 深孔雀青玻璃团建增益条 + 批量升级切换 */
   private _buildTeam(): void {
     for (const c of this._team.removeChildren()) c.destroy({ children: true });
     const W = Game.logicWidth;
     const save = GameState.save;
-    const y = this._headerTopY + TOP_H + 16 + TAB_H + 14;
+    const y = this._headerTopY + TOP_H + 18 + TAB_H + 12;
+    const w = W - PAD * 2;
     const ids = staffInArea(this._area);
     const hired = ids.filter((id) => (save.staff[id] ?? 0) > 0).length;
     const maxed = ids.filter((id) => staffStar(save.staff[id] ?? 0) >= MAX_STAR).length;
     const mult = areaStaffMultiplier(save, this._area);
     const areaName = AREAS.find((a) => a.id === this._area)?.name ?? '';
 
-    const plaque = makeCouturePlaque(W - PAD * 2, TEAM_H, mult > 1, false);
-    plaque.position.set(PAD, y);
-    this._team.addChild(plaque);
+    const box = new PIXI.Container();
+    box.position.set(PAD, y);
+    box.addChild(
+      new PIXI.Graphics()
+        .lineStyle(1.6, mult > 1 ? 0xFFE29A : 0xDFB870, mult > 1 ? 0.92 : 0.65)
+        .beginFill(0x163A48, 0.90)
+        .drawRoundedRect(0, 0, w, TEAM_H, 20)
+        .endFill(),
+    );
 
-    const ico = makeStickerSprite(ICONS.staff, 52, 52, true);
-    ico.position.set(PAD + 40, y + TEAM_H / 2);
-    this._team.addChild(ico);
+    const ico = makeStickerSprite(ICONS.staff, 48, 48, true);
+    ico.position.set(36, TEAM_H / 2);
+    box.addChild(ico);
 
-    const head = makeText(`${areaName}团建  ×${mult.toFixed(mult % 1 ? 1 : 0)}`, 23, COLORS.ink, true);
-    head.position.set(PAD + 76, y + 14);
-    this._team.addChild(head);
+    const head = makeText(`${areaName}团建  ×${mult.toFixed(mult % 1 ? 1 : 0)}`, 21, 0xFFE9BA, true);
+    head.position.set(70, 12);
+    box.addChild(head);
 
     const next = hired < ids.length
       ? `录满 ${hired}/${ids.length} → 本区收益 ×${STAFF_BALANCE.areaHiredMult}`
       : maxed < ids.length
         ? `全员 ★${MAX_STAR} (${maxed}/${ids.length}) → 再 ×${STAFF_BALANCE.areaMaxStarMult}`
         : '✦ 本区团建已登顶满级！';
-    const tip = makeText(next, 17, COLORS.inkSoft, true);
-    tip.position.set(PAD + 76, y + 48);
-    if (tip.width > W - PAD * 2 - 310) tip.scale.set((W - PAD * 2 - 310) / tip.width);
-    this._team.addChild(tip);
+    const tip = makeText(next, 16, 0xB8DCE3, true);
+    tip.position.set(70, 42);
+    const maxTipW = w - (isFeatureUnlocked(save, 'buy_mode') ? 298 : 88);
+    if (tip.width > maxTipW) tip.scale.set(maxTipW / tip.width);
+    box.addChild(tip);
 
     if (isFeatureUnlocked(save, 'buy_mode')) {
-      const buyBar = new BuyModeBar(206, 40, () => this.rebuild());
-      buyBar.position.set(W - PAD - 224, y + (TEAM_H - 40) / 2);
-      this._team.addChild(buyBar);
+      const buyBar = new BuyModeBar(204, 40, () => this.rebuild());
+      buyBar.position.set(w - 218, (TEAM_H - 40) / 2);
+      box.addChild(buyBar);
     }
+
+    this._team.addChild(box);
   }
 
   private _buildGrid(): void {
     for (const c of this._grid.removeChildren()) c.destroy({ children: true });
     this._buttons.clear();
     const W = Game.logicWidth;
-    const top = this._headerTopY + TOP_H + 16 + TAB_H + 14 + TEAM_H + 16;
+    const top = this._headerTopY + TOP_H + 18 + TAB_H + 12 + TEAM_H + 14;
     const bottom = Game.logicHeight - Game.safeBottom - 16;
     const list = staffOf(this._area);
     const rows = Math.ceil(list.length / 2);
     const cw = (W - PAD * 2 - GAP) / 2;
-    const ch = Math.min(600, (bottom - top - GAP * (rows - 1)) / Math.max(rows, 2));
+    const ch = Math.min(580, (bottom - top - GAP * (rows - 1)) / Math.max(rows, 2));
     list.forEach((s, i) => {
       const card = this._card(s, cw, ch);
       card.position.set(PAD + (i % 2) * (cw + GAP), top + Math.floor(i / 2) * (ch + GAP));
@@ -328,15 +460,34 @@ export class StaffSheet extends PIXI.Container {
     const hired = level > 0;
     const available = isStaffAvailable(save, s.id);
     const star = staffStar(level);
+    const canHireNow = available && !hired && save.money >= staffUpgradeCost(s.id, 0);
     const card = new PIXI.Container();
 
-    card.addChild(makeCouturePlaque(w, h, available && !hired, false));
+    // 深孔雀青丝绒高定卡片外框（2D 纤细香槟双金线 + 柔投影）
+    card.addChild(
+      new PIXI.Graphics()
+        .beginFill(0x06131A, 0.40)
+        .drawRoundedRect(2, 6, w - 4, h, 22)
+        .endFill()
+        .lineStyle(canHireNow ? 2.2 : 1.5, canHireNow ? 0xFFE294 : available ? 0xDFB870 : 0x628A96, canHireNow ? 1 : 0.72)
+        .beginFill(0x13323F, 0.96)
+        .drawRoundedRect(0, 0, w, h, 22)
+        .endFill()
+        .lineStyle(0.9, 0xF7DFAA, 0.20)
+        .drawRoundedRect(6, 6, w - 12, h - 12, 16),
+    );
 
-    const figH = h - INFO_H;
+    // 上半暖象牙摄影棚立绘窗（人像大幅突出，未开业为实心冷灰真剪影！）
+    const figH = h - PLINTH_H;
+    const stageX = 10;
+    const stageY = 10;
+    const stageW = w - 20;
+    const stageH = figH - 12;
+
     const stageBg = new PIXI.Graphics()
-      .lineStyle(1.2, 0xEAD6B8, 0.85)
-      .beginFill(hired ? 0xFFF7EE : available ? 0xFFF3EB : 0xEFE7DC, 0.88)
-      .drawRoundedRect(12, 12, w - 24, figH - 12, 20)
+      .lineStyle(1.2, 0xDFB870, available ? 0.82 : 0.38)
+      .beginFill(available ? 0xFBF3E7 : 0x203E4A, 0.96)
+      .drawRoundedRect(stageX, stageY, stageW, stageH, 16)
       .endFill();
     card.addChild(stageBg);
 
@@ -345,36 +496,46 @@ export class StaffSheet extends PIXI.Container {
     if (isTextureReady(tex)) {
       const fig = new PIXI.Sprite(tex);
       fig.anchor.set(0.5, 1);
-      fig.scale.set(Math.min((figH - 18) / tex.height, (w - 28) / tex.width));
-      fig.position.set(w / 2, figH);
+      // 保持发顶留出 ~12px 呼吸感，下沿略收进暗青底座显立体景深
+      const sc = Math.min((stageH * 1.01) / tex.height, (stageW * 0.90) / tex.width);
+      fig.scale.set(sc);
+      fig.position.set(w / 2, stageY + stageH + Math.round(stageH * 0.06));
       if (!available) {
         applySilhouette(fig, 'cool');
-        fig.alpha = 0.85;
+        fig.alpha = 1;
       } else if (!hired) {
-        fig.alpha = 0.92;
+        fig.alpha = 0.95;
       }
-      const mask = new PIXI.Graphics().beginFill(0xffffff).drawRoundedRect(12, 12, w - 24, figH - 12, 20).endFill();
+      const mask = new PIXI.Graphics()
+        .beginFill(0xFFFFFF)
+        .drawRoundedRect(stageX + 1, stageY + 1, stageW - 2, stageH - 2, 15)
+        .endFill();
       fig.mask = mask;
       card.addChild(mask, fig);
     } else {
       whenTextureReady(path, () => { if (this._isOpen) this._buildGrid(); });
     }
 
-    const stars = drawStars(new PIXI.Graphics(), star, MAX_STAR, 10.5, 5);
-    stars.position.set(26, 28);
-    card.addChild(stars);
+    // 左上星级排（放进轻透深青微囊保证在象牙/剪影底上同样清晰）
+    const starPill = new PIXI.Graphics()
+      .beginFill(0x102A35, 0.72)
+      .drawRoundedRect(stageX + 8, stageY + 8, 122, 24, 12)
+      .endFill();
+    const stars = drawStars(new PIXI.Graphics(), star, MAX_STAR, 8.5, 4);
+    stars.position.set(stageX + 20, stageY + 20);
+    card.addChild(starPill, stars);
 
-    // 店员四大专长徽章 + 驻店/外勤状态角标
+    // 专长徽章 + 驻店/外勤浮标（移至摄影窗左下角，绝不遮挡人物脸部！）
     if (available) {
       const spMeta = SPECIALTY_META[s.specialty];
       const spPill = new PIXI.Graphics()
         .beginFill(spMeta.bg, 0.96)
-        .lineStyle(1.4, spMeta.color, 0.92)
-        .drawRoundedRect(20, 48, 84, 26, 13)
+        .lineStyle(1.3, spMeta.color, 0.92)
+        .drawRoundedRect(stageX + 8, stageY + 38, 82, 24, 12)
         .endFill();
-      const spTxt = makeText(spMeta.label, 15, spMeta.color, true);
+      const spTxt = makeText(spMeta.label, 14, spMeta.color, true);
       spTxt.anchor.set(0.5);
-      spTxt.position.set(62, 61);
+      spTxt.position.set(stageX + 49, stageY + 50);
       card.addChild(spPill, spTxt);
 
       if (hired) {
@@ -382,26 +543,28 @@ export class StaffSheet extends PIXI.Container {
         const onDisp = isStaffOnDispatch(save, s.id);
         if (onDisp || mgrShop) {
           const stWrap = new PIXI.Container();
-          stWrap.position.set(20, 80);
           const stateStr = onDisp ? '外勤执行中' : `驻守:${shopById(mgrShop!).name}`;
-          const stTxt = makeText(stateStr, 14, onDisp ? COLORS.mint : COLORS.roseDeep, true);
-          const pw = Math.min(w - 40, Math.round(stTxt.width + 44));
-          const stBg = new PIXI.Graphics()
-            .beginFill(onDisp ? 0xECFAF0 : 0xFFF4E6, 0.96)
-            .lineStyle(1.4, onDisp ? COLORS.mint : COLORS.rose, 0.92)
-            .drawRoundedRect(0, 0, pw, 28, 14)
-            .endFill();
+          const stTxt = makeText(stateStr, 13, 0xFFFDF8, true);
+          const pw = Math.min(stageW - 16, Math.round(stTxt.width + 38));
+          stWrap.position.set(stageX + 8, stageY + stageH - 32);
+          stWrap.addChild(
+            new PIXI.Graphics()
+              .lineStyle(1.2, onDisp ? 0x7AEAC0 : 0xFFE0A2, 0.9)
+              .beginFill(onDisp ? 0x115C4A : 0x8F2B3F, 0.92)
+              .drawRoundedRect(0, 0, pw, 25, 12.5)
+              .endFill(),
+          );
           const stIco = makeStickerSprite(
             onDisp ? ICONS.sideDispatch : SHOP_ICONS[mgrShop!],
-            22,
-            22,
+            20,
+            20,
             true,
           );
-          stIco.position.set(16, 14);
+          stIco.position.set(14, 12.5);
           stTxt.anchor.set(0, 0.5);
-          stTxt.position.set(30, 14);
-          if (stTxt.width > pw - 38) stTxt.scale.set((pw - 38) / stTxt.width);
-          stWrap.addChild(stBg, stIco, stTxt);
+          stTxt.position.set(27, 12.5);
+          if (stTxt.width > pw - 34) stTxt.scale.set((pw - 34) / stTxt.width);
+          stWrap.addChild(stIco, stTxt);
           stWrap.eventMode = 'static';
           stWrap.cursor = 'pointer';
           stWrap.on('pointertap', () => {
@@ -418,33 +581,43 @@ export class StaffSheet extends PIXI.Container {
       }
     }
 
-    if (hired) this._polaroidChips(card, s, star, w);
+    if (hired) this._polaroidChips(card, s, star, stageX + stageW, stageY);
 
+    // 下半深孔雀青丝绒底座信息区
     const shop = shopById(s.shop);
-    const y0 = figH + 10;
-    const name = makeText(available ? s.name : '？？？', 27, COLORS.ink, true);
-    name.position.set(20, y0);
+    const y0 = figH + 8;
+    const name = makeText(available ? s.name : '？？？', 25, 0xFFF7E8, true);
+    name.position.set(18, y0);
     card.addChild(name);
 
-    const title = makeText(available ? s.title : '神秘精英', 18, COLORS.inkSoft, true);
+    const title = makeText(available ? s.title : '神秘精英', 16, 0xA8CDD6, true);
     title.position.set(name.x + name.width + 8, y0 + 7);
-    if (title.x + title.width > w - 88) title.scale.set(Math.max(0.75, (w - 88 - title.x) / title.width));
+    const maxTitleW = Math.max(40, w - (hired ? 88 : 22) - title.x);
+    if (title.width > maxTitleW) title.scale.set(maxTitleW / title.width);
     card.addChild(title);
 
     if (hired) {
-      const lv = makeNumText(`Lv.${level}`, 23, COLORS.roseDeep);
+      const lv = makeNumText(`Lv.${level}`, 22, 0xFFE296);
       lv.anchor.set(1, 0);
-      lv.position.set(w - 20, y0 + 3);
+      lv.position.set(w - 18, y0 + 3);
       card.addChild(lv);
     }
 
     if (!available) {
-      const lockIco = makeStickerSprite(ICONS.lock, 30, 30, true);
-      lockIco.position.set(34, y0 + 66);
-      const lock = makeText(`${shop.name}开业后招聘`, 19, COLORS.inkSoft, true);
-      lock.position.set(54, y0 + 53);
-      if (lock.width > w - 72) lock.scale.set((w - 72) / lock.width);
-      card.addChild(lockIco, lock);
+      const lockPlaque = new PIXI.Graphics()
+        .lineStyle(1.2, 0x628A96, 0.56)
+        .beginFill(0x0D242E, 0.88)
+        .drawRoundedRect(16, y0 + 48, w - 32, 54, 16)
+        .endFill();
+      const lockIco = makeStickerSprite(ICONS.lock, 28, 28, true);
+      const lockTxt = makeText(`${shop.name}开业后招聘`, 18, 0xC6DEE4, true);
+      lockTxt.anchor.set(0, 0.5);
+      const maxLw = w - 82;
+      if (lockTxt.width > maxLw) lockTxt.scale.set(maxLw / lockTxt.width);
+      const tot = 28 + 8 + lockTxt.width;
+      lockIco.position.set(w / 2 - tot / 2 + 14, y0 + 75);
+      lockTxt.position.set(w / 2 - tot / 2 + 36, y0 + 75);
+      card.addChild(lockPlaque, lockIco, lockTxt);
       return card;
     }
 
@@ -452,62 +625,106 @@ export class StaffSheet extends PIXI.Container {
     const nowInc = staffIncomeIn(save, s.id, level);
     const afterInc = staffIncomeIn(save, s.id, level + count);
     const detail = hired ? `+¥${formatMoney(nowInc)} → +¥${formatMoney(afterInc)}/s` : `录用每秒 +¥${formatMoney(afterInc)}`;
-    const detailText = makeText(detail, 19, COLORS.goldDeep, true);
-    if (detailText.width > w - 40) detailText.scale.set((w - 40) / detailText.width);
-    detailText.position.set(20, y0 + 46);
+    const detailText = makeText(detail, 17, 0xF7D790, true);
+    if (detailText.width > w - 36) detailText.scale.set((w - 36) / detailText.width);
+    detailText.position.set(18, y0 + 42);
     card.addChild(detailText);
 
     const cost = staffUpgradeCostN(s.id, level, count);
     const btnLabel = !hired ? '录用 玫瑰+1' : count > 1 ? `升+${count}级` : '升级';
-    const btn = new Button({
-      width: w - 36,
-      height: 60,
-      variant: !hired ? 'rose' : 'gold',
-      fontSize: 21,
-      label: `${btnLabel}  ¥${formatMoney(cost)}`,
-      onTap: () => this._upgrade(s.id),
-    });
-    btn.position.set(w / 2, h - 46);
+    const fullLabel = `${btnLabel}  ¥${formatMoney(cost)}`;
+    const btnW = w - 30;
+    const btnH = 54;
+    const btn = this._buildV16UpgradeBtn(
+      btnW,
+      btnH,
+      !hired ? UI_SLICES.v16BtnCtaAmber : UI_SLICES.v16BtnCtaGold,
+      fullLabel,
+      !hired ? 0x6E1B16 : 0x7A4808,
+      () => this._upgrade(s.id),
+    );
+    btn.wrap.position.set(w / 2, h - 40);
     btn.setEnabled(save.money >= cost);
-    card.addChild(btn);
+    card.addChild(btn.wrap);
     this._buttons.set(s.id, btn);
     if (s.id === 'abei') {
-      TutorialManager.registerTarget('staff_sheet.hire_abei_btn', btn);
+      TutorialManager.registerTarget('staff_sheet.hire_abei_btn', btn.wrap);
     }
     return card;
   }
 
-  /** ★3 解锁日常拍立得，★5 解锁专属私藏卡面 */
-  private _polaroidChips(card: PIXI.Container, s: StaffDef, star: number, w: number): void {
+  private _buildV16UpgradeBtn(
+    w: number,
+    h: number,
+    slicePath: string,
+    label: string,
+    strokeCol: number,
+    onTap: () => void,
+  ): StaffActionRef {
+    const wrap = new PIXI.Container();
+    wrap.addChild(
+      createNineSlice2x(
+        { path: slicePath, pad2x: 8, left2x: 80, top2x: 42, right2x: 80, bottom2x: 42 },
+        w,
+        h,
+        true,
+      ),
+    );
+    const txt = makeDisplayText(label, 19, 0xFFFDF8, strokeCol, 3.2);
+    txt.anchor.set(0.5);
+    txt.position.set(0, -1);
+    if (txt.width > w - 26) txt.scale.set((w - 26) / txt.width);
+    wrap.addChild(txt);
+
+    wrap.hitArea = new PIXI.Rectangle(-w / 2, -h / 2, w, h);
+    wrap.eventMode = 'static';
+    wrap.cursor = 'pointer';
+    let enabled = true;
+    wrap.on('pointerdown', () => { if (enabled) wrap.scale.set(0.95); });
+    const up = (): void => { wrap.scale.set(1); };
+    wrap.on('pointerup', up);
+    wrap.on('pointerupoutside', up);
+    wrap.on('pointertap', () => onTap());
+
+    return {
+      wrap,
+      setEnabled: (on: boolean) => {
+        enabled = on;
+        wrap.alpha = on ? 1 : 0.48;
+      },
+    };
+  }
+
+  /** ★3 解锁日常拍立得，★5 解锁专属私藏卡面（右对齐清爽浮章） */
+  private _polaroidChips(card: PIXI.Container, s: StaffDef, star: number, stageRight: number, stageTop: number): void {
     CARD_STARS.forEach((need, i) => {
       const slot = (i + 1) as 1 | 2;
       const open = star >= need;
       const seen = GameState.save.watched.includes(`staff_${s.id}_${slot}`);
       const chip = new PIXI.Container();
       const textStr = open ? (slot === 1 ? '✦ 日常' : '♥ 私藏') : `★${need}卡面`;
-      const label = makeText(textStr, 15, open ? (slot === 1 ? COLORS.ink : COLORS.white) : COLORS.inkSoft, true);
+      const label = makeText(textStr, 13, open ? 0xFFFDF8 : 0xD2E3E8, true);
       label.anchor.set(0.5);
-      const cw = label.width + 24;
+      const cw = Math.max(66, Math.round(label.width + 18));
 
-      if (open) {
-        const spec = slot === 1
-          ? { path: UI_SLICES.btnSmGold, pad2x: 12, left2x: 92, top2x: 70, right2x: 92, bottom2x: 70 }
-          : { path: UI_SLICES.btnSmCoral, pad2x: 12, left2x: 88, top2x: 68, right2x: 88, bottom2x: 68 };
-        chip.addChild(createNineSlice2x(spec, cw, 30, true));
-      } else {
-        const g = new PIXI.Graphics()
-          .lineStyle(1.3, COLORS.borderGold)
-          .beginFill(0xFFFDF8, 0.94)
-          .drawRoundedRect(-cw / 2, -15, cw, 30, 15)
-          .endFill();
-        chip.addChild(g);
-      }
-
+      chip.addChild(
+        new PIXI.Graphics()
+          .lineStyle(1.2, open ? 0xFFE3A2 : 0x8DB1BC, open ? 0.95 : 0.6)
+          .beginFill(open ? (slot === 1 ? 0xC47B1B : 0xCC4454) : 0x13323F, open ? 0.96 : 0.82)
+          .drawRoundedRect(-cw / 2, -13, cw, 26, 13)
+          .endFill(),
+      );
       chip.addChild(label);
       if (open && !seen) {
-        chip.addChild(new PIXI.Graphics().lineStyle(1.5, 0xFFFFFF).beginFill(0xF0554D).drawCircle(cw / 2 - 4, -12, 5.5).endFill());
+        chip.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.5, 0xFFFFFF)
+            .beginFill(0xFF3E4D)
+            .drawCircle(cw / 2 - 4, -10, 5)
+            .endFill(),
+        );
       }
-      chip.position.set(w - 18 - cw / 2, 28 + i * 38);
+      chip.position.set(stageRight - 8 - cw / 2, stageTop + 20 + i * 32);
       chip.eventMode = 'static';
       chip.cursor = 'pointer';
       chip.on('pointertap', () => {
