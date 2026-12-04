@@ -142,6 +142,10 @@ export class StockMarketSheet extends Page {
       [
         STOCK_UI_ASSETS.penthouseBg,
         STOCK_UI_ASSETS.cabinetBg,
+        STOCK_UI_ASSETS.intelCard,
+        STOCK_UI_ASSETS.tabActive,
+        STOCK_UI_ASSETS.tabIdle,
+        STOCK_UI_ASSETS.tabRumor,
         heroPortraitPath(rumor.insiderHero),
         UI_SLICES.v16PillIvoryGold,
         UI_SLICES.v16PillSapphireGold,
@@ -164,8 +168,8 @@ export class StockMarketSheet extends Page {
     const W = Game.logicWidth;
     const fullW = W - PAGE_PAD * 2;
 
-    // 上半暮蓝金融天际线区：顶角胶囊 + 男主密报台 + 5 支标的快切卡（固定紧凑优雅高度 316px）
-    const cabinetTop = top + 318;
+    // 上半暮蓝金融天际线区：顶角胶囊 + 精绘蓝金男主密报牌 + 5 支精绘蓝金快切标牌
+    const cabinetTop = top + 328;
 
     this._buildLayeredBackdrop(top, cabinetTop);
 
@@ -175,11 +179,11 @@ export class StockMarketSheet extends Page {
     // 1. 顶部 v16 浮角胶囊（左：跳动倒计时；右：蓝宝石金研报推进）
     this._buildTopPills(top);
 
-    // 2. 男主内幕密报卡（带高清男主圆像 + 方向角标，点击直达风声标的！）
-    this._buildIntelCard(PAGE_PAD, top + 56, fullW, 124);
+    // 2. 精绘皇室蓝宝石香槟金男主密报牌（左侧专属金框竖版肖像窗 + 右侧高对比象牙金密报，点击直达风声标的！）
+    this._buildIntelCard(PAGE_PAD, top + 54, fullW, 138);
 
-    // 3. 5 支股票快切牌（紧贴蓝宝石终端顶缘上方）
-    this._buildStockTickers(PAGE_PAD, top + 194, fullW, 108);
+    // 3. 5 支精绘蓝金/珠光金股票快切牌（紧贴蓝宝石终端顶缘上方，彻底告别惨白代码方框与溢出红标！）
+    this._buildStockTickers(PAGE_PAD, top + 200, fullW, 118);
 
     // 4. 下半深皇室午夜蓝宝石交易终端（发光 K 线图 + 持仓盈亏条 + 仓位与做多/做空双大钮）
     this._buildSapphireTerminal(cabinetTop, bottom, fullW);
@@ -324,103 +328,132 @@ export class StockMarketSheet extends Page {
     this._content.addChild(stepPill);
   }
 
-  /** 男主内幕密报台：圆形男主立绘头像 + 醒目风向标，点击直接切换至该密报标的 */
+  /** 男主内幕密报台：精绘皇室蓝宝石香槟金密报牌 + 左侧金框竖版高清男主肖像，点击直达风声标的 */
   private _buildIntelCard(x: number, y: number, w: number, h: number): void {
     const save = GameState.save;
     const rumor = currentRumor(save);
     const unlocked = isInsiderUnlocked(save, rumor);
     const rumorStock = STOCK_BY_ID.get(rumor.stockId) ?? STOCKS[0];
     const hero = heroById(rumor.insiderHero);
+    const isCurrentRumor = this._selected === rumor.stockId;
 
     const card = new PIXI.Container();
     card.position.set(x, y);
 
-    const bg = new PIXI.Graphics()
-      .beginFill(0x102040, 0.14)
-      .drawRoundedRect(0, 5, w, h, 24)
-      .endFill()
-      .lineStyle(1.8, unlocked ? 0xDFB870 : 0xB8C7E2, 0.96)
-      .beginFill(0xFAFBFD, 0.94)
-      .drawRoundedRect(0, 0, w, h, 24)
+    // 轻柔蓝黑落地投影
+    const shadow = new PIXI.Graphics()
+      .beginFill(0x071024, 0.34)
+      .drawRoundedRect(4, 6, w - 8, h - 2, 18)
       .endFill();
-    card.addChild(bg);
+    card.addChild(shadow);
 
-    // 左侧：男主高清圆像（未解锁微灰带锁）
-    const avR = 44;
-    const avX = 60;
-    const avY = h / 2;
-    const avRing = new PIXI.Graphics()
-      .lineStyle(2.4, unlocked ? 0xDFB870 : 0xA8B5CC, 1)
-      .beginFill(0x1A2C50, 1)
-      .drawCircle(avX, avY, avR)
+    // 纹理加载前同色调兜底底框
+    const fallbackBg = new PIXI.Graphics()
+      .lineStyle(2.0, 0xDFB870, 0.96)
+      .beginFill(0x13264D, 0.98)
+      .drawRoundedRect(0, 0, w, h, 18)
       .endFill();
-    const avMask = new PIXI.Graphics()
+    card.addChild(fallbackBg);
+
+    // 精绘皇室蓝宝石丝缎 × 香槟金钻石斜角密报牌（与顶栏 v16 蓝宝石胶囊及下方终端浑然一体！）
+    const frameSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    const applyFrame = (): void => {
+      if (frameSp.destroyed) return;
+      const tex = gameTexture(STOCK_UI_ASSETS.intelCard);
+      if (!isTextureReady(tex)) return;
+      frameSp.texture = tex;
+      frameSp.width = w;
+      frameSp.height = h;
+      fallbackBg.visible = false;
+    };
+    applyFrame();
+    whenTextureReady(STOCK_UI_ASSETS.intelCard, applyFrame);
+    card.addChild(frameSp);
+
+    // 左侧：精准卡入精绘金框肖像槽内的竖版男主高清半身像（比例 0.0475..0.1485 × 0.166..0.825）
+    const px = Math.round(w * 0.0475);
+    const py = Math.round(h * 0.166);
+    const pw = Math.round(w * 0.101);
+    const ph = Math.round(h * 0.659);
+
+    const pMask = new PIXI.Graphics()
       .beginFill(0xFFFFFF, 1)
-      .drawCircle(avX, avY, avR - 2)
+      .drawRoundedRect(px, py, pw, ph, 10)
       .endFill();
     const avSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
-    avSp.mask = avMask;
+    avSp.mask = pMask;
     const hPath = heroPortraitPath(rumor.insiderHero);
     const fitHero = (): void => {
       if (avSp.destroyed) return;
       const tex = gameTexture(hPath);
       if (!isTextureReady(tex)) return;
       avSp.texture = tex;
-      const fit = fitCover(tex.width, tex.height, avR * 2, avR * 2);
-      // 人物立绘人脸偏上方，略向上对齐脸部
-      applyFit(avSp, { ...fit, x: avX - avR + fit.x, y: avY - avR + Math.min(0, fit.y * 0.45) });
+      const fit = fitCover(tex.width, tex.height, pw, ph);
+      applyFit(avSp, { ...fit, x: px + fit.x, y: py + Math.min(0, fit.y * 0.35) });
     };
     if (isTextureReady(gameTexture(hPath))) fitHero();
     else whenTextureReady(hPath, fitHero);
     if (!unlocked) {
       applyGray(avSp);
-      avSp.alpha = 0.58;
+      avSp.alpha = 0.56;
     }
-    card.addChild(avRing, avMask, avSp);
+    card.addChild(pMask, avSp);
 
     if (!unlocked) {
-      const lock = makeStickerSprite(ICONS.lock, 30, 30, true);
-      lock.position.set(avX + 28, avY + 28);
+      const lock = makeStickerSprite(ICONS.lock, 28, 28, true);
+      lock.position.set(px + pw - 8, py + ph - 8);
       card.addChild(lock);
     }
 
-    // 右侧：标的标签 + 方向章 + 清晰两行密报
-    const tx = 120;
-    const tw = w - tx - 18;
+    // 右侧深蓝宝石丝缎区：高对比象牙金标牌 + 亮白新闻大字 + 鎏金密报提示
+    const tx = Math.round(w * 0.178);
+    const tw = w - tx - 28;
 
-    const stockTagW = 148;
+    const stockTagStr = `✦ 风声 · ${rumorStock.name}`;
+    const stockTagTxt = makeText(stockTagStr, 15, 0xFCE3A0, true);
+    const stockTagW = Math.max(146, Math.round(stockTagTxt.width + 26));
     const stockTag = new PIXI.Graphics()
-      .beginFill(0x1D3564, 1)
-      .drawRoundedRect(tx, 12, stockTagW, 26, 13)
+      .lineStyle(1.2, 0xDFB870, 0.85)
+      .beginFill(0x0B1836, 0.86)
+      .drawRoundedRect(tx, 18, stockTagW, 28, 14)
       .endFill();
-    const stockTagTxt = makeText(`风声 · ${rumorStock.name}`, 14, 0xF7DE9D, true);
     stockTagTxt.anchor.set(0.5);
-    stockTagTxt.position.set(tx + stockTagW / 2, 25);
+    stockTagTxt.position.set(tx + stockTagW / 2, 32);
     card.addChild(stockTag, stockTagTxt);
 
     if (unlocked) {
       const isShort = rumor.drift < 0;
-      const dirW = 94;
+      const dirW = 98;
+      const dirX = tx + stockTagW + 10;
       const dirBg = new PIXI.Graphics()
-        .beginFill(isShort ? COLORS.rose : 0x248F59, 1)
-        .drawRoundedRect(tx + stockTagW + 8, 12, dirW, 26, 13)
+        .lineStyle(1.3, 0xFFF1C9, 0.82)
+        .beginFill(isShort ? 0xD94B43 : 0x1E925C, 0.98)
+        .drawRoundedRect(dirX, 18, dirW, 28, 14)
         .endFill();
-      const dirTxt = makeText(isShort ? '▼ 宜做空' : '▲ 宜做多', 14, 0xFFFFFF, true);
+      const dirTxt = makeText(isShort ? '▼ 宜做空' : '▲ 宜做多', 15, 0xFFFFFF, true);
       dirTxt.anchor.set(0.5);
-      dirTxt.position.set(tx + stockTagW + 8 + dirW / 2, 25);
+      dirTxt.position.set(dirX + dirW / 2, 32);
       card.addChild(dirBg, dirTxt);
     }
 
-    const headTxt = makeText(rumor.headline, 18, 0x1A2945, true);
-    headTxt.position.set(tx, 46);
+    // 右上轻雅焦点提示
+    const navHint = makeText(isCurrentRumor ? '✦ 当前聚焦' : '点此直达 ›', 14, isCurrentRumor ? 0xF5D488 : 0x9BB6E2, true);
+    navHint.anchor.set(1, 0.5);
+    navHint.position.set(w - 28, 32);
+    card.addChild(navHint);
+
+    // 主新闻标题（纯白 19px 粗体，深蓝丝缎底上极度锐利）
+    const headTxt = makeText(rumor.headline, 19, 0xFFFFFF, true);
+    headTxt.position.set(tx, 56);
     if (headTxt.width > tw) headTxt.scale.set(tw / headTxt.width);
     card.addChild(headTxt);
 
+    // 底部男主私密研判（亮香槟金 16px 粗体）
     const noteStr = unlocked
       ? `✦ ${rumor.insiderNote}`
       : `结识「${hero.name}」或培养 3★ 风控店员破译精准多空方向`;
-    const noteTxt = makeText(noteStr, 16, unlocked ? COLORS.roseDeep : 0x67758F, true);
-    noteTxt.position.set(tx, 80);
+    const noteTxt = makeText(noteStr, 16, unlocked ? 0xFFD984 : 0xA8C0E6, true);
+    noteTxt.position.set(tx, 92);
     if (noteTxt.width > tw) noteTxt.scale.set(tw / noteTxt.width);
     card.addChild(noteTxt);
 
@@ -439,7 +472,7 @@ export class StockMarketSheet extends Page {
     this._content.addChild(card);
   }
 
-  /** 5 支股票快切牌（紧贴蓝宝石终端顶缘上方，一眼标出「风声」与「持仓」） */
+  /** 5 支精绘高奢蓝金/珠光金股票快切牌（选中亮珠光金、未选深蓝宝石玻璃、风声玫金鎏边，零外溢红疙瘩！） */
   private _buildStockTickers(x: number, y: number, fullW: number, h: number): void {
     const save = GameState.save;
     const rumor = currentRumor(save);
@@ -454,58 +487,107 @@ export class StockMarketSheet extends Page {
       const isRumor = st.id === rumor.stockId;
 
       const cell = new PIXI.Container();
-      cell.position.set(x + idx * (itemW + gap), y + (selected ? -6 : 0));
+      cell.position.set(x + idx * (itemW + gap), y + (selected ? -5 : 0));
 
-      const bg = new PIXI.Graphics()
-        .beginFill(0x0E1B36, selected ? 0.28 : 0.12)
-        .drawRoundedRect(0, 4, itemW, h, 18)
-        .endFill()
-        .lineStyle(selected ? 2.8 : 1.4, selected ? 0xF2CA78 : isRumor ? COLORS.rose : 0xBCCBE5, 1)
-        .beginFill(selected ? 0xFFFDF8 : 0xF3F6FC, selected ? 1 : 0.9)
-        .drawRoundedRect(0, 0, itemW, h, 18)
+      // 柔和暗蓝投影
+      const sh = new PIXI.Graphics()
+        .beginFill(0x060E20, selected ? 0.36 : 0.22)
+        .drawRoundedRect(2, 5, itemW - 4, h - 2, 16)
         .endFill();
-      cell.addChild(bg);
+      cell.addChild(sh);
 
-      const name = makeText(st.name, 17, selected ? 0x15284E : 0x3A4A68, true);
-      name.anchor.set(0.5);
-      name.position.set(itemW / 2, 24);
-      if (name.width > itemW - 12) name.scale.set((itemW - 12) / name.width);
+      // 精绘三态切牌贴图（选中=珠光香槟金带顶钻；风声未选=玫金蓝宝石；常规未选=银金深蓝宝石）
+      const tabPath = selected
+        ? STOCK_UI_ASSETS.tabActive
+        : isRumor
+          ? STOCK_UI_ASSETS.tabRumor
+          : STOCK_UI_ASSETS.tabIdle;
 
-      const price = makeNumText(`¥${cur.toFixed(1)}`, 20, 0x15284E);
-      price.anchor.set(0.5);
-      price.position.set(itemW / 2, 54);
+      const fallback = new PIXI.Graphics()
+        .lineStyle(selected ? 2.4 : 1.5, selected ? 0xE7C070 : isRumor ? 0xE58A7E : 0x7A90B5, 0.95)
+        .beginFill(selected ? 0xFFFBF0 : 0x15274C, 0.98)
+        .drawRoundedRect(0, 0, itemW, h, 16)
+        .endFill();
+      cell.addChild(fallback);
 
-      const up = chg >= 0;
-      const pct = makeNumText(
-        `${up ? '▲+' : '▼'}${(chg * 100).toFixed(1)}%`,
-        15,
-        up ? COLOR_UP_LIGHTBG : COLOR_DOWN_LIGHTBG,
-      );
-      pct.anchor.set(0.5);
-      pct.position.set(itemW / 2, 84);
-      cell.addChild(name, price, pct);
+      const tabSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      const applyTab = (): void => {
+        if (tabSp.destroyed) return;
+        const tex = gameTexture(tabPath);
+        if (!isTextureReady(tex)) return;
+        tabSp.texture = tex;
+        tabSp.width = itemW;
+        tabSp.height = h;
+        fallback.visible = false;
+      };
+      applyTab();
+      whenTextureReady(tabPath, applyTab);
+      cell.addChild(tabSp);
 
+      // 内嵌顶部状态微标（严格内置于牌框安全区内，绝不凸出边框外！）
       if (isRumor) {
-        const tag = new PIXI.Graphics()
-          .beginFill(COLORS.rose, 1)
-          .drawRoundedRect(6, -9, 44, 18, 9)
+        const rw = 44;
+        const rh = 19;
+        const rBg = new PIXI.Graphics()
+          .lineStyle(1, 0xFFE8C4, 0.72)
+          .beginFill(selected ? 0xD64840 : 0xC8423B, 0.96)
+          .drawRoundedRect(10, 9, rw, rh, 9.5)
           .endFill();
-        const tt = makeText('风声', 12, 0xFFFFFF, true);
-        tt.anchor.set(0.5);
-        tt.position.set(28, 0);
-        cell.addChild(tag, tt);
+        const rTxt = makeText('风声', 12, 0xFFF9EC, true);
+        rTxt.anchor.set(0.5);
+        rTxt.position.set(10 + rw / 2, 9 + rh / 2);
+        cell.addChild(rBg, rTxt);
       }
 
       if (holding) {
-        const dot = new PIXI.Graphics()
-          .lineStyle(1.8, 0xFFFFFF, 1)
-          .beginFill(0xEBB958, 1)
-          .drawCircle(itemW - 12, 12, 6.5)
+        const hw = 24;
+        const hh = 19;
+        const hBg = new PIXI.Graphics()
+          .lineStyle(1, 0xFFF4D0, 0.85)
+          .beginFill(0xE8B94B, 1)
+          .drawRoundedRect(itemW - 10 - hw, 9, hw, hh, 9.5)
           .endFill();
-        cell.addChild(dot);
+        const hTxt = makeText('持', 12, 0x1B263B, true);
+        hTxt.anchor.set(0.5);
+        hTxt.position.set(itemW - 10 - hw / 2, 9 + hh / 2);
+        cell.addChild(hBg, hTxt);
       }
 
-      cell.hitArea = new PIXI.Rectangle(0, -10, itemW, h + 14);
+      // 清晰三行核心行情：17px 股名 + 21px 现价 + 15px 高亮涨跌幅
+      const nameCol = selected ? 0x15274B : 0xE6EEFF;
+      const priceCol = selected ? 0x0F1F3E : 0xFFFFFF;
+      const up = chg >= 0;
+      const pctCol = selected
+        ? (up ? COLOR_UP_LIGHTBG : COLOR_DOWN_LIGHTBG)
+        : (up ? COLOR_UP : COLOR_DOWN);
+
+      const hasTopBadge = isRumor || holding;
+      const nameY = hasTopBadge ? 42 : 34;
+      const priceY = hasTopBadge ? 70 : 64;
+      const pctY = hasTopBadge ? 97 : 93;
+
+      const name = makeText(st.name, 17, nameCol, true);
+      name.anchor.set(0.5);
+      name.position.set(itemW / 2, nameY);
+      if (name.width > itemW - 18) name.scale.set((itemW - 18) / name.width);
+
+      const price = makeNumText(`¥${cur.toFixed(1)}`, 21, priceCol);
+      price.anchor.set(0.5);
+      price.position.set(itemW / 2, priceY);
+      if (price.width > itemW - 18) price.scale.set((itemW - 18) / price.width);
+
+      const pct = makeNumText(
+        `${up ? '▲+' : '▼'}${(chg * 100).toFixed(1)}%`,
+        15,
+        pctCol,
+      );
+      pct.anchor.set(0.5);
+      pct.position.set(itemW / 2, pctY);
+      if (pct.width > itemW - 18) pct.scale.set((itemW - 18) / pct.width);
+
+      cell.addChild(name, price, pct);
+
+      cell.hitArea = new PIXI.Rectangle(0, -4, itemW, h + 8);
       cell.eventMode = 'static';
       cell.cursor = 'pointer';
       cell.on('pointertap', () => {

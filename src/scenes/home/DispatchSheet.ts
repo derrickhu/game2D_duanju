@@ -43,6 +43,7 @@ import {
   COLORS,
   createNineSlice2x,
   drawCreamCard,
+  drawStars,
   makeDisplayText,
   makeNumText,
   makeStickerSprite,
@@ -58,7 +59,7 @@ import {
   watchTextures,
   whenTextureReady,
 } from '@/utils/assets';
-import { StaffPickerModal, buildStaffBustAvatar } from './StaffPickerModal';
+import { StaffPickerModal } from './StaffPickerModal';
 
 interface LootSummary {
   title: string;
@@ -179,6 +180,9 @@ export class DispatchSheet extends Page {
       [
         DISPATCH_UI_ASSETS.salonBg,
         DISPATCH_UI_ASSETS.cabinetBg,
+        DISPATCH_UI_ASSETS.cardMatched,
+        DISPATCH_UI_ASSETS.cardIdle,
+        DISPATCH_UI_ASSETS.cardEmpty,
         UI_SLICES.v16PillIvoryGold,
         UI_SLICES.v16BtnCtaGold,
         UI_SLICES.v16BtnCtaAmber,
@@ -206,7 +210,7 @@ export class DispatchSheet extends Page {
     this._slotTimeLabels.clear();
 
     const bodyH = bottom - top;
-    const cabinetH = Math.max(454, Math.min(532, Math.round(bodyH * 0.415)));
+    const cabinetH = Math.max(468, Math.min(542, Math.round(bodyH * 0.435)));
     const cabinetTop = bottom - cabinetH;
 
     this._buildLayeredBackdrop(top, cabinetTop);
@@ -669,7 +673,7 @@ export class DispatchSheet extends Page {
     }
   }
 
-  /** 下半屏深祖母绿绒指挥柜：106px 帅哥半身大头像编队 + 22px 大成功暴击率 + v16 立体出击大钮 */
+  /** 下半屏深祖母绿绒指挥柜：精绘 2D 高定竖版半身大立绘卡 + 大号星级姓名 + 22px 暴击率 + v16 立体出击大钮 */
   private _buildEmeraldCommandCabinet(
     cabinetTop: number,
     bottom: number,
@@ -691,7 +695,7 @@ export class DispatchSheet extends Page {
     this._content.addChild(hTitle);
 
     if (!active) {
-      const hHint = makeText('点头像换人', 16, 0x9BC7BA, true);
+      const hHint = makeText('点卡牌换人', 16, 0x9BC7BA, true);
       hHint.anchor.set(0, 0.5);
       hHint.position.set(28 + hTitle.width + 12, headY + 1);
       this._content.addChild(hHint);
@@ -708,86 +712,42 @@ export class DispatchSheet extends Page {
     critTxt.position.set(W - 28, headY);
     this._content.addChild(critTxt);
 
-    // 2. 居中 1~3 枚 112px 帅哥半身大头像编队位（彻底消灭旧版 58px 小圆 + 11px 蚂蚁字！）
-    const rosterMidY = cabinetTop + 76 + Math.round((bottom - 112 - (cabinetTop + 76)) * 0.48);
-    const xs = mission.slots === 1
-      ? [W / 2]
-      : mission.slots === 2
-        ? [W / 2 - 134, W / 2 + 134]
-        : [154, W / 2, W - 154];
+    // 2. 饱满舒展的 1~3 张高定竖版帅哥半身立绘卡（完整撑满翡翠绒展台，彻底消灭小圆框与大面积留白！）
+    const stageTop = cabinetTop + 60;
+    const stageBottom = bottom - 96;
+    const stageH = Math.max(264, stageBottom - stageTop);
+    const cardH = Math.min(340, Math.max(266, stageH - 12));
+    const slotCount = mission.slots;
+    const gap = slotCount === 3 ? 14 : 22;
+    const cardW = slotCount === 3
+      ? Math.min(226, Math.floor((W - 24 * 2 - gap * 2) / 3))
+      : slotCount === 2
+        ? Math.min(246, Math.round(cardH * 0.73))
+        : Math.min(262, Math.round(cardH * 0.75));
+    const totalRowW = slotCount * cardW + (slotCount - 1) * gap;
+    const startX = Math.round((W - totalRowW) / 2);
+    const cardTopY = stageTop + Math.round((stageH - cardH) / 2);
 
-    for (let sPos = 0; sPos < mission.slots; sPos++) {
+    for (let sPos = 0; sPos < slotCount; sPos++) {
       const staffId = teamIds[sPos] ?? null;
-      const cx = xs[sPos];
-      const slotNode = new PIXI.Container();
-      slotNode.position.set(cx, rosterMidY);
-
-      const avatarSz = 114;
-      if (staffId) {
-        const stDef = staffById(staffId);
-        const stLv = save.staff[staffId] ?? 1;
-        const matched = mission.requiredSpecialties.includes(stDef.specialty);
-        const spMeta = SPECIALTY_META[stDef.specialty];
-
-        // 外围柔和香槟金/翡翠辉环
-        const halo = new PIXI.Graphics()
-          .beginFill(matched ? 0xF5D27A : 0x52B396, matched ? 0.24 : 0.16)
-          .drawCircle(0, -10, avatarSz / 2 + 10)
-          .endFill()
-          .lineStyle(1.8, matched ? 0xF5D27A : 0x7AB8A5, 0.9)
-          .drawCircle(0, -10, avatarSz / 2 + 5);
-        slotNode.addChild(halo);
-
-        const avatar = buildStaffBustAvatar(staffId, avatarSz, matched ? 0xF5D27A : 0x8FC4B4, true);
-        avatar.position.set(0, -10);
-        slotNode.addChild(avatar);
-
-        // 顶部契合徽章
-        const badgeText = matched ? `✓ ${spMeta.short}契合` : spMeta.short;
-        const bw = matched ? 96 : 58;
-        const bBg = new PIXI.Graphics()
-          .beginFill(matched ? 0xD88F24 : 0x1F4F43, 0.98)
-          .lineStyle(1.4, matched ? 0xFFF2C8 : 0x8AC4B2, 0.9)
-          .drawRoundedRect(-bw / 2, -avatarSz / 2 - 22, bw, 24, 12)
-          .endFill();
-        const bTxt = makeText(badgeText, 14, 0xFFFFFF, true);
-        bTxt.anchor.set(0.5);
-        bTxt.position.set(0, -avatarSz / 2 - 10);
-        slotNode.addChild(bBg, bTxt);
-
-        // 下方 20px 清晰姓名 + 星级
-        const nmTxt = makeText(stDef.name, 21, 0xFFF7E4, true);
-        nmTxt.anchor.set(0.5);
-        nmTxt.position.set(0, avatarSz / 2 + 12);
-        const stStars = '★'.repeat(Math.max(1, staffStar(stLv)));
-        const subTxt = makeText(`${spMeta.short} · ${stStars}`, 15, 0xF5D488, true);
-        subTxt.anchor.set(0.5);
-        subTxt.position.set(0, avatarSz / 2 + 37);
-        slotNode.addChild(nmTxt, subTxt);
-      } else {
-        const emptyRing = new PIXI.Graphics()
-          .lineStyle(2.4, 0xDFB870, 0.85)
-          .beginFill(0x1E4B40, 0.72)
-          .drawCircle(0, -10, avatarSz / 2)
-          .endFill();
-        const plus = makeText('+', 42, 0xF5D488, true);
-        plus.anchor.set(0.5);
-        plus.position.set(0, -13);
-        const pickLbl = makeText('点击选派', 19, 0xE2EFEA, true);
-        pickLbl.anchor.set(0.5);
-        pickLbl.position.set(0, avatarSz / 2 + 16);
-        slotNode.addChild(emptyRing, plus, pickLbl);
-      }
+      const cardX = startX + sPos * (cardW + gap);
+      const slotCard = this._buildStaffPortraitCard(cardW, cardH, staffId, mission);
+      slotCard.position.set(cardX + cardW / 2, cardTopY + cardH / 2);
 
       if (!active) {
-        slotNode.hitArea = new PIXI.Rectangle(-76, -84, 152, 186);
-        slotNode.eventMode = 'static';
-        slotNode.cursor = 'pointer';
-        slotNode.on('pointerdown', () => slotNode.scale.set(0.95));
-        const up = (): void => { slotNode.scale.set(1); };
-        slotNode.on('pointerup', up);
-        slotNode.on('pointerupoutside', up);
-        slotNode.on('pointertap', () => {
+        slotCard.hitArea = new PIXI.Rectangle(-cardW / 2, -cardH / 2, cardW, cardH);
+        slotCard.eventMode = 'static';
+        slotCard.cursor = 'pointer';
+        slotCard.on('pointerdown', () => {
+          TweenManager.cancelTarget(slotCard.scale);
+          slotCard.scale.set(0.96);
+        });
+        const up = (): void => {
+          TweenManager.to({ target: slotCard.scale, props: { x: 1, y: 1 }, duration: 0.14, ease: Ease.easeOutBack });
+        };
+        slotCard.on('pointerup', up);
+        slotCard.on('pointerupoutside', up);
+        slotCard.on('pointertap', () => {
           const anyHired = STAFF.some((s) => (save.staff[s.id] ?? 0) > 0);
           if (!anyHired) {
             ToastManager.show('先去底部「店员」录用帅哥精英即可编队派遣！');
@@ -801,7 +761,7 @@ export class DispatchSheet extends Page {
           });
         });
       }
-      this._content.addChild(slotNode);
+      this._content.addChild(slotCard);
     }
 
     // 3. 底部唯一核心主操作（v16 3D 琉璃大钮 或 宽幅翡翠进度条）
@@ -863,6 +823,151 @@ export class DispatchSheet extends Page {
       this._content.addChild(sendBtn);
       TutorialManager.registerTarget('dispatch.first_send_btn', sendBtn);
     }
+  }
+
+  /** 构建高定 2D 竖版帅哥立绘编队卡（中心锚点，支持按压回弹；匹配/常规/空位三态专属精绘卡框） */
+  private _buildStaffPortraitCard(
+    cardW: number,
+    cardH: number,
+    staffId: StaffId | null,
+    mission: DispatchMissionDef,
+  ): PIXI.Container {
+    const save = GameState.save;
+    const card = new PIXI.Container();
+    const ox = -cardW / 2;
+    const oy = -cardH / 2;
+
+    // 底部柔和落地阴影
+    const shadow = new PIXI.Graphics()
+      .beginFill(0x051410, 0.36)
+      .drawRoundedRect(ox + 2, oy + 7, cardW - 4, cardH, 20)
+      .endFill();
+    card.addChild(shadow);
+
+    const matched = Boolean(staffId && mission.requiredSpecialties.includes(staffById(staffId).specialty));
+    const framePath = !staffId
+      ? DISPATCH_UI_ASSETS.cardEmpty
+      : matched
+        ? DISPATCH_UI_ASSETS.cardMatched
+        : DISPATCH_UI_ASSETS.cardIdle;
+
+    // 纹理加载前兜底底板（避免首帧闪烁）
+    const fallbackBg = new PIXI.Graphics()
+      .lineStyle(2.0, matched ? 0xF0C97A : 0xCBB489, 0.95)
+      .beginFill(staffId ? 0xFBF6EB : 0x163D33, 1)
+      .drawRoundedRect(ox, oy, cardW, cardH, 18)
+      .endFill();
+    card.addChild(fallbackBg);
+
+    const frameSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    const applyFrame = (): void => {
+      if (frameSp.destroyed) return;
+      const tex = gameTexture(framePath);
+      if (!isTextureReady(tex)) return;
+      frameSp.texture = tex;
+      frameSp.position.set(ox, oy);
+      frameSp.width = cardW;
+      frameSp.height = cardH;
+      fallbackBg.visible = false;
+    };
+    applyFrame();
+    whenTextureReady(framePath, applyFrame);
+    card.addChild(frameSp);
+
+    if (staffId) {
+      const stDef = staffById(staffId);
+      const stLv = save.staff[staffId] ?? 1;
+      const stars = Math.max(1, staffStar(stLv));
+      const spMeta = SPECIALTY_META[stDef.specialty];
+
+      // 上半 67.2% 精绘水彩窗：严丝合缝裁入帅哥胸像大立绘（头肩完整、面容零遮挡！）
+      const padX = Math.round(cardW * 0.068);
+      const padTop = Math.round(cardH * 0.046);
+      const dividerY = oy + Math.round(cardH * 0.672);
+      const portW = cardW - padX * 2;
+      const portH = dividerY - (oy + padTop) - 2;
+
+      const portMask = new PIXI.Graphics()
+        .beginFill(0xFFFFFF, 1)
+        .drawRoundedRect(ox + padX, oy + padTop, portW, portH, 10)
+        .endFill();
+      const figSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      figSp.mask = portMask;
+      const fPath = staffFigurePath(staffId);
+      const fitFig = (): void => {
+        if (figSp.destroyed) return;
+        const tex = gameTexture(fPath);
+        if (!isTextureReady(tex)) return;
+        figSp.texture = tex;
+        // 统一按全身高度比例裁取头肩胸像，确保相邻帅哥脸部比例协调饱满
+        const sc = (portH * 2.32) / tex.height;
+        figSp.scale.set(sc);
+        figSp.anchor.set(0.5, 0);
+        figSp.position.set(0, oy + padTop + 5);
+      };
+      if (isTextureReady(gameTexture(fPath))) fitFig();
+      else whenTextureReady(fPath, fitFig);
+      card.addChild(portMask, figSp);
+
+      // 骑跨于肖像窗与铭牌金线之间的精致专长丝缎徽章（绝不遮挡帅哥脸部，字号饱满清晰！）
+      const badgeStr = matched ? `✦ ${spMeta.short}契合` : `${spMeta.short}专长`;
+      const bw = Math.min(cardW - 34, matched ? 132 : 98);
+      const bh = 28;
+      const bY = dividerY - bh / 2 - 2;
+      const bBg = new PIXI.Graphics()
+        .beginFill(0x0B241D, 0.28)
+        .drawRoundedRect(-bw / 2, bY + 2, bw, bh, bh / 2)
+        .endFill()
+        .lineStyle(1.6, matched ? 0xFFF3CE : 0xDFC082, 0.96)
+        .beginFill(matched ? 0xC97D19 : 0x1D5446, 0.98)
+        .drawRoundedRect(-bw / 2, bY, bw, bh, bh / 2)
+        .endFill();
+      const bTxt = makeText(badgeStr, 15, matched ? 0xFFFFFF : 0xF7EDCF, true);
+      bTxt.anchor.set(0.5);
+      bTxt.position.set(0, bY + bh / 2);
+      card.addChild(bBg, bTxt);
+
+      // 下半 32.8% 暖瓷铭牌带：25px 深墨绿粗体姓名 + 22px 立体鎏金五角星！
+      const bandTop = dividerY + 14;
+      const bandH = oy + cardH - 10 - bandTop;
+      const nmTxt = makeText(stDef.name, 25, 0x16332D, true);
+      nmTxt.anchor.set(0.5);
+      nmTxt.position.set(0, bandTop + Math.round(bandH * 0.28));
+      if (nmTxt.width > cardW - 36) nmTxt.scale.set((cardW - 36) / nmTxt.width);
+      card.addChild(nmTxt);
+
+      const starR = stars >= 5 ? 9.5 : 11;
+      const starGap = stars >= 5 ? 4 : 6;
+      const starsG = drawStars(new PIXI.Graphics(), stars, stars, starR, starGap);
+      const spanW = (stars - 1) * (starR * 2 + starGap);
+      starsG.position.set(-spanW / 2, bandTop + Math.round(bandH * 0.72));
+      card.addChild(starsG);
+    } else {
+      // 空缺贵宾席位：居中鎏金「+」徽章 + 22px 香槟金「选派精英」
+      const medY = oy + Math.round(cardH * 0.42);
+      const med = new PIXI.Graphics()
+        .beginFill(0x225A4C, 0.65)
+        .drawCircle(0, medY, 44)
+        .endFill()
+        .lineStyle(2.2, 0xE7C67E, 0.94)
+        .drawCircle(0, medY, 38)
+        .lineStyle(1.0, 0xFFF2C8, 0.48)
+        .drawCircle(0, medY, 32);
+      const plus = makeText('+', 46, 0xFFE6A3, true);
+      plus.anchor.set(0.5);
+      plus.position.set(0, medY - 2);
+
+      const pickTitle = makeText('选派精英', 22, 0xFFF5DC, true);
+      pickTitle.anchor.set(0.5);
+      pickTitle.position.set(0, oy + Math.round(cardH * 0.72));
+
+      const pickSub = makeText('点击空位编队', 16, 0x9BC7BA, true);
+      pickSub.anchor.set(0.5);
+      pickSub.position.set(0, oy + Math.round(cardH * 0.84));
+      card.addChild(med, plus, pickTitle, pickSub);
+    }
+
+    return card;
   }
 
   private _makeV16Pill(w: number, h: number): PIXI.Container {

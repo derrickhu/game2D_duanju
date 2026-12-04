@@ -173,15 +173,22 @@ export function shopInteriorPath(id: ShopId): string {
   return SHOP_INTERIORS[id];
 }
 
-/** v15 商业外勤 & 晚星风投：专属全幅实景氛围与丝绒底柜资产（走 scene_ 前缀自动上 CDN，零首包增量） */
+/** v15 商业外勤 & 晚星风投：专属全幅实景氛围、丝绒底柜与精绘 2D 轻奢卡框资产（走 scene_ 前缀自动上 CDN，零首包增量） */
 export const DISPATCH_UI_ASSETS = {
   salonBg: 'subpkg_images/scene_dispatch_bg.jpg',
   cabinetBg: 'subpkg_images/scene_dispatch_cabinet_bg.jpg',
+  cardMatched: 'subpkg_images/scene_dispatch_card_matched.png',
+  cardIdle: 'subpkg_images/scene_dispatch_card_idle.png',
+  cardEmpty: 'subpkg_images/scene_dispatch_card_empty.png',
 } as const;
 
 export const STOCK_UI_ASSETS = {
   penthouseBg: 'subpkg_images/scene_stock_bg.jpg',
   cabinetBg: 'subpkg_images/scene_stock_cabinet_bg.jpg',
+  intelCard: 'subpkg_images/scene_stock_intel_card.png',
+  tabActive: 'subpkg_images/scene_stock_tab_active.png',
+  tabIdle: 'subpkg_images/scene_stock_tab_idle.png',
+  tabRumor: 'subpkg_images/scene_stock_tab_rumor.png',
 } as const;
 
 /** v14 商业外勤委托专属场景插画映射 */
