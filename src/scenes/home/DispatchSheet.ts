@@ -1,14 +1,17 @@
 /**
- * 商业外勤中心（`DispatchSheet` · v14 全图化场景卡 + 手动圆框头像编队 + 凯旋开箱战报版）：
- * - 已将「驻店店长」完全收归门店实景厅，本页纯粹聚焦商业外勤悬赏玩法；
- * - 每张悬赏卡左侧配专属韩漫任务场景插画（`v14_dp_*.jpg`），报酬全部改为高辨识度图标胶囊；
- * - 支持 1~3 个圆形帅哥半身像槽位可视化预览，点击任意槽位弹出 `StaffPickerModal` 手动换人冲击 100% 大成功暴击；
- * - 验收战果弹出带领队立绘与大图标奖励卡的「凯旋战报开箱弹窗」。
+ * 商业外勤指挥厅（`DispatchSheet` · v15 晨光玻璃花房 × 复古祖母绿绒强分层版）：
+ * - 与「爆品研发」保持同一高定 2D 杂志画风（全幅实景上半 + 2D 纤细双金线 `✦` 分隔 + 深色天鹅绒下柜 + `v16` 立体金属胶囊与大钮），
+ *   采用全新「晨雾薄荷花房 × 复古祖母绿松石天鹅绒」主题色，带来清雅高级的新鲜感；
+ * - 彻底消灭旧版 4 卡同屏挤满 55 个小框与 11px 蚂蚁字的疲惫感：
+ *   上半屏聚焦当前选中商单的高清场景画报与大号收益 + 4 槽实景缩略快切栏；
+ *   下半屏祖母绿绒指挥台直出 106px 帅哥半身大头像编队、22px 大成功暴击率与唯一全宽 v16 立体出击大钮。
  */
 import * as PIXI from 'pixi.js';
 import {
   DISPATCH_SCENE_IMAGES,
+  DISPATCH_UI_ASSETS,
   ICONS,
+  UI_SLICES,
   dispatchScenePath,
   staffFigurePath,
 } from '@/data/art';
@@ -31,21 +34,20 @@ import {
   isStaffOnDispatch,
   recommendDispatchTeam,
 } from '@/sim/dispatchSim';
-import { baseIncomePerSec, computeSynergies } from '@/sim/economy';
+import { baseIncomePerSec, computeSynergies, staffStar } from '@/sim/economy';
 import { formatDuration, formatMoney } from '@/sim/format';
-import { Button } from '@/ui/Button';
 import { drawDiamondStar } from '@/ui/EditorialIcons';
 import { PAGE_PAD, Page } from '@/ui/Page';
 import { ProgressBar } from '@/ui/ProgressBar';
-import { ScrollView } from '@/ui/ScrollView';
 import {
   COLORS,
+  createNineSlice2x,
   drawCreamCard,
-  makeCouturePlaque,
   makeDisplayText,
   makeNumText,
   makeStickerSprite,
   makeText,
+  verticalGradientTexture,
 } from '@/ui/theme';
 import {
   applyFit,
@@ -69,120 +71,858 @@ interface LootSummary {
   insiderTokens: number;
 }
 
+const V16_PILL_SPEC = {
+  path: UI_SLICES.v16PillIvoryGold,
+  pad2x: 4,
+  left2x: 68,
+  top2x: 24,
+  right2x: 68,
+  bottom2x: 24,
+} as const;
+
+let _emeraldScrimTex: PIXI.Texture | null = null;
+function getEmeraldPhotoScrim(): PIXI.Texture {
+  if (_emeraldScrimTex) return _emeraldScrimTex;
+  const w = 4;
+  const h = 96;
+  const pixels = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const t = y / (h - 1);
+    const a = Math.round(Math.pow(t, 1.55) * 224);
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      pixels[idx] = 12;
+      pixels[idx + 1] = 32;
+      pixels[idx + 2] = 27;
+      pixels[idx + 3] = a;
+    }
+  }
+  _emeraldScrimTex = new PIXI.Texture(PIXI.BaseTexture.fromBuffer(pixels, w, h));
+  return _emeraldScrimTex;
+}
+
 export class DispatchSheet extends Page {
-  private readonly _subBar = new PIXI.Container();
-  private readonly _scroll = new ScrollView();
+  private readonly _backdrop = new PIXI.Container();
+  private readonly _content = new PIXI.Container();
   private readonly _customTeams = new Map<number, StaffId[]>();
   private readonly _customMissionIds = new Map<number, string>();
+  private _selectedSlot = 0;
   private _lootModal: PIXI.Container | null = null;
   private _timerAcc = 0;
+
+  // 局部动态更新句柄（倒计时跳动时绝不整页重建闪烁！）
+  private _liveProgressBar: ProgressBar | null = null;
+  private _liveProgressLbl: PIXI.Text | null = null;
+  private readonly _slotTimeLabels = new Map<number, PIXI.Text>();
+  private _trackedDoneCount = 0;
 
   private readonly _tickFn = (): void => {
     if (!this.isOpen) return;
     this._timerAcc += Game.ticker.deltaMS / 1000;
-    if (this._timerAcc >= 0.5) {
-      this._timerAcc = 0;
+    if (this._timerAcc < 0.4) return;
+    this._timerAcc = 0;
+
+    const save = GameState.save;
+    const now = Date.now();
+    let doneCount = 0;
+    for (let i = 0; i < 4; i++) {
+      const act = activeDispatchInSlot(save, i);
+      if (!act) continue;
+      if (now >= act.endAt) {
+        doneCount += 1;
+      } else {
+        const leftSec = Math.max(0, (act.endAt - now) / 1000);
+        const slotTxt = this._slotTimeLabels.get(i);
+        if (slotTxt && !slotTxt.destroyed) {
+          slotTxt.text = `余 ${formatDuration(leftSec)}`;
+        }
+        if (i === this._selectedSlot && this._liveProgressBar && !this._liveProgressBar.destroyed) {
+          const totalDur = Math.max(1, (act.endAt - act.startAt) / 1000);
+          this._liveProgressBar.progress = 1 - leftSec / totalDur;
+          if (this._liveProgressLbl && !this._liveProgressLbl.destroyed) {
+            this._liveProgressLbl.text = `外勤执行中 · 剩余 ${formatDuration(leftSec)}`;
+          }
+        }
+      }
+    }
+    if (doneCount !== this._trackedDoneCount) {
       this.rebuild();
     }
   };
 
   constructor() {
     super('商业外勤');
-    this.body.addChild(this._subBar, this._scroll);
+    this.hideDefaultBg = true;
+    this.body.addChild(this._backdrop, this._content);
     EventBus.on(EV.dispatchChanged, () => { if (this.isOpen) this.rebuild(); });
     EventBus.on(EV.staffChanged, () => { if (this.isOpen) this.rebuild(); });
   }
 
   protected override onOpen(): void {
+    const save = GameState.save;
+    // 若新手引导未完成，固定聚焦第 1 槽保证引导箭头精确指向派遣按钮；否则优先聚焦待领奖槽
+    if (!GameState.isGuideCompleted('guide_dispatch')) {
+      this._selectedSlot = 0;
+    } else {
+      const now = Date.now();
+      const firstDone = [0, 1, 2, 3].find((i) => {
+        const act = activeDispatchInSlot(save, i);
+        return Boolean(act && now >= act.endAt);
+      });
+      if (firstDone !== undefined) this._selectedSlot = firstDone;
+    }
+
     const hiredSprites = STAFF
-      .filter((s) => (GameState.save.staff[s.id] ?? 0) > 0)
+      .filter((s) => (save.staff[s.id] ?? 0) > 0)
       .map((s) => staffFigurePath(s.id));
-    watchTextures([...Object.values(DISPATCH_SCENE_IMAGES), ...hiredSprites], () => {
-      if (this.isOpen) this.rebuild();
-    });
+    watchTextures(
+      [
+        DISPATCH_UI_ASSETS.salonBg,
+        DISPATCH_UI_ASSETS.cabinetBg,
+        UI_SLICES.v16PillIvoryGold,
+        UI_SLICES.v16BtnCtaGold,
+        UI_SLICES.v16BtnCtaAmber,
+        ...Object.values(DISPATCH_SCENE_IMAGES),
+        ...hiredSprites,
+      ],
+      () => {
+        if (this.isOpen) this.rebuild();
+      },
+    );
     Game.ticker.remove(this._tickFn);
     Game.ticker.add(this._tickFn);
   }
 
   protected override onClose(): void {
+    this._liveProgressBar = null;
+    this._liveProgressLbl = null;
+    this._slotTimeLabels.clear();
     Game.ticker.remove(this._tickFn);
   }
 
   protected layoutBody(top: number, bottom: number): void {
-    this._buildSubBar(top);
-    const listTop = top + 60;
-    const fullW = Game.logicWidth - PAGE_PAD * 2;
-    this._scroll.position.set(PAGE_PAD, listTop);
-    this._scroll.setViewport(fullW, Math.max(240, bottom - listTop));
-    this._buildMissionsList(fullW);
+    this._liveProgressBar = null;
+    this._liveProgressLbl = null;
+    this._slotTimeLabels.clear();
+
+    const bodyH = bottom - top;
+    const cabinetH = Math.max(454, Math.min(532, Math.round(bodyH * 0.415)));
+    const cabinetTop = bottom - cabinetH;
+
+    this._buildLayeredBackdrop(top, cabinetTop);
+    this._buildDispatchView(top, cabinetTop, bottom);
   }
 
-  private _buildSubBar(top: number): void {
-    for (const c of this._subBar.removeChildren()) c.destroy({ children: true });
+  /** 上明下深强分层背景：上=晨光薄荷玻璃花房；下=深祖母绿松石天鹅绒 + 2D 纤细香槟双金线与 ✦ 星芒 */
+  private _buildLayeredBackdrop(top: number, cabinetTop: number): void {
+    for (const c of this._backdrop.removeChildren()) c.destroy({ children: true });
     const W = Game.logicWidth;
+    const H = Game.logicHeight;
+
+    const darkBase = new PIXI.Graphics()
+      .beginFill(0x0B1E1A, 1)
+      .drawRect(0, 0, W, H)
+      .endFill();
+    this._backdrop.addChild(darkBase);
+
+    // 上半屏晨光玻璃花房实景
+    const artSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    const applySalon = (): void => {
+      if (artSprite.destroyed) return;
+      const tex = gameTexture(DISPATCH_UI_ASSETS.salonBg);
+      if (!isTextureReady(tex)) return;
+      artSprite.texture = tex;
+      const targetBottom = cabinetTop + 20;
+      const s = Math.max(W / tex.width, targetBottom / tex.height);
+      artSprite.scale.set(s);
+      artSprite.x = (W - tex.width * s) / 2;
+      artSprite.y = Math.min(0, targetBottom - tex.height * s);
+    };
+    applySalon();
+    whenTextureReady(DISPATCH_UI_ASSETS.salonBg, applySalon);
+    this._backdrop.addChild(artSprite);
+
+    // 顶部轻盈晨露白雾，确保顶栏返回与货币清晰可读
+    const topMist = new PIXI.Sprite(verticalGradientTexture(0xFAFEFC, 0xF5FBF8, 0xF5FBF8, 64));
+    topMist.width = W;
+    topMist.height = top + 28;
+    topMist.alpha = 0.48;
+    this._backdrop.addChild(topMist);
+
+    // 下半屏深祖母绿松石天鹅绒指挥柜
+    const cabH = H - cabinetTop + 36;
+    const cabShadow = new PIXI.Graphics()
+      .beginFill(0x071713, 0.28)
+      .drawRoundedRect(0, cabinetTop - 6, W, cabH, 30)
+      .endFill();
+    const cabMask = new PIXI.Graphics()
+      .beginFill(0xFFFFFF, 1)
+      .drawRoundedRect(0, cabinetTop, W, cabH, 28)
+      .endFill();
+    const cabFallback = new PIXI.Sprite(verticalGradientTexture(0x1D483D, 0x13322B, 0x0B1F1A, 96));
+    cabFallback.position.set(0, cabinetTop);
+    cabFallback.width = W;
+    cabFallback.height = cabH;
+    cabFallback.mask = cabMask;
+
+    const cabSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    cabSprite.mask = cabMask;
+    const applyCabinet = (): void => {
+      if (cabSprite.destroyed) return;
+      const tex = gameTexture(DISPATCH_UI_ASSETS.cabinetBg);
+      if (!isTextureReady(tex)) return;
+      cabSprite.texture = tex;
+      cabSprite.position.set(0, cabinetTop);
+      cabSprite.width = W;
+      cabSprite.height = cabH;
+    };
+    applyCabinet();
+    whenTextureReady(DISPATCH_UI_ASSETS.cabinetBg, applyCabinet);
+
+    // 全游统一纤细香槟双金线 + 居中 ✦ 精致星芒
+    const trim = new PIXI.Graphics();
+    trim.lineStyle(2.2, 0xDFB870, 0.96)
+      .drawRoundedRect(1, cabinetTop + 1, W - 2, cabH, 28);
+    trim.lineStyle(1.0, 0xF7DFAA, 0.38)
+      .drawRoundedRect(9, cabinetTop + 9, W - 18, cabH - 12, 22);
+    const starY = cabinetTop + 9;
+    drawDiamondStar(trim, W / 2, starY, 6.5, 0xF5D488, 0.96);
+    drawDiamondStar(trim, W / 2 - 20, starY, 3.6, 0xDFB870, 0.82);
+    drawDiamondStar(trim, W / 2 + 20, starY, 3.6, 0xDFB870, 0.82);
+
+    this._backdrop.addChild(cabShadow, cabMask, cabFallback, cabSprite, trim);
+  }
+
+  private _buildDispatchView(top: number, cabinetTop: number, bottom: number): void {
+    for (const c of this._content.removeChildren()) c.destroy({ children: true });
+    const W = Game.logicWidth;
+    const fullW = W - PAGE_PAD * 2;
     const save = GameState.save;
     const now = Date.now();
 
-    const hiredList = STAFF.filter((s) => (save.staff[s.id] ?? 0) > 0);
-    const idleCount = hiredList.filter((s) => !isStaffOnDispatch(save, s.id)).length;
     const doneSlots: number[] = [];
     for (let i = 0; i < 4; i++) {
       const act = activeDispatchInSlot(save, i);
       if (act && now >= act.endAt) doneSlots.push(i);
     }
+    this._trackedDoneCount = doneSlots.length;
 
-    // 左侧：空闲精英人数徽章胶囊
-    const statusPill = new PIXI.Container();
-    statusPill.position.set(PAGE_PAD, top);
-    const pillW = doneSlots.length > 0 ? 316 : 460;
-    statusPill.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, pillW, 46, 23, {
-      fill: 0xFFF9EC,
-      borderColor: 0xDFB870,
-      borderWidth: 1.8,
-    }));
-    const stIco = makeStickerSprite(ICONS.staff, 34, 34, true);
-    stIco.position.set(26, 23);
-    const stStr = doneSlots.length > 0
-      ? `空闲精英 ${idleCount}/${hiredList.length} 人`
-      : `空闲精英 ${idleCount}/${hiredList.length} 人 · 点头像自由编队冲 100% 暴击`;
-    const stTxt = makeText(stStr, 16, COLORS.ink, true);
+    // 1. 顶部 v16 浮角胶囊（左：空闲精英人数；右：一键全领 + 刷新商单）
+    this._buildTopPills(top, doneSlots);
+
+    // 2. 底部 4 槽实景缩略快切栏（坐落于花房淡石露台上方）
+    const stripH = 114;
+    const stripY = cabinetTop - stripH - 18;
+    this._buildMissionSlotStrip(PAGE_PAD, stripY, fullW, stripH, now);
+
+    // 3. 上半区中央视觉 C 位：当前聚焦商单的高定画报卡（左高清方图 + 右清透商单详情与大号战利品）
+    const active = activeDispatchInSlot(save, this._selectedSlot);
+    const missionId = active
+      ? active.missionId
+      : (save.dispatchBoard[this._selectedSlot] ?? 'dp_osmanthus_pick');
+    const mission = getMissionOrFallback(missionId);
+    const done = Boolean(active && now >= active.endAt);
+
+    const heroTop = top + 58;
+    const heroAvailH = Math.max(250, stripY - 16 - heroTop);
+    const heroH = Math.min(340, heroAvailH);
+    const heroY = heroTop + Math.round((heroAvailH - heroH) / 2);
+    this._buildHeroMissionCard(PAGE_PAD, heroY, fullW, heroH, mission, active, done);
+
+    // 4. 下半深祖母绿绒指挥台：106px 帅哥半身大头像编队 + 22px 暴击率 + v16 立体出击大钮
+    this._buildEmeraldCommandCabinet(cabinetTop, bottom, mission, active, done);
+  }
+
+  private _buildTopPills(top: number, doneSlots: number[]): void {
+    const W = Game.logicWidth;
+    const save = GameState.save;
+    const hiredList = STAFF.filter((s) => (save.staff[s.id] ?? 0) > 0);
+    const idleCount = hiredList.filter((s) => !isStaffOnDispatch(save, s.id)).length;
+    const pillH = 44;
+
+    // 左侧：空闲精英胶囊
+    const leftW = 194;
+    const leftPill = this._makeV16Pill(leftW, pillH);
+    leftPill.position.set(PAGE_PAD, top + 2);
+    const stIco = makeStickerSprite(ICONS.staff, 32, 32, true);
+    stIco.position.set(28, pillH / 2);
+    const stTxt = makeText(`空闲精英 ${idleCount}/${hiredList.length}`, 17, COLORS.ink, true);
     stTxt.anchor.set(0, 0.5);
-    stTxt.position.set(48, 23);
-    if (stTxt.width > pillW - 62) stTxt.scale.set((pillW - 62) / stTxt.width);
-    statusPill.addChild(stIco, stTxt);
-    this._subBar.addChild(statusPill);
+    stTxt.position.set(50, pillH / 2);
+    leftPill.addChild(stIco, stTxt);
+    this._content.addChild(leftPill);
 
-    // 右侧：一键全领（有已完成商单时出现）+ 刷新待接商单
+    // 右侧：刷新商单
+    const refW = 152;
+    const refPill = this._makeV16Pill(refW, pillH);
+    refPill.position.set(W - PAGE_PAD - refW, top + 2);
+    const refTxt = makeText('↻ 刷新商单', 17, COLORS.ink, true);
+    refTxt.anchor.set(0.5);
+    refTxt.position.set(refW / 2, pillH / 2);
+    refPill.addChild(refTxt);
+    refPill.on('pointertap', () => {
+      this._customTeams.clear();
+      this._customMissionIds.clear();
+      GameState.refreshDispatchBoard();
+      AudioManager.play('ui_click');
+      ToastManager.show('已刷新最新商业悬赏情报');
+    });
+    this._content.addChild(refPill);
+
+    // 若有已凯旋商单：紧贴左侧浮现亮珊瑚一键全领徽章
     if (doneSlots.length > 0) {
-      const claimAllBtn = new Button({
-        width: 186,
-        height: 44,
-        variant: 'rose',
-        fontSize: 17,
-        label: `✦ 一键全领 (${doneSlots.length})`,
-        onTap: () => this._claimAllDone(doneSlots),
-      });
-      claimAllBtn.position.set(W - PAGE_PAD - 168 - 10 - 93, top + 23);
-      this._subBar.addChild(claimAllBtn);
+      const claimW = 154;
+      const claimPill = new PIXI.Container();
+      claimPill.position.set(W - PAGE_PAD - refW - 10 - claimW, top + 2);
+      claimPill.addChild(
+        new PIXI.Graphics()
+          .lineStyle(1.8, 0xFFF2D6, 0.95)
+          .beginFill(COLORS.rose, 1)
+          .drawRoundedRect(0, 0, claimW, pillH, pillH / 2)
+          .endFill(),
+      );
+      const cTxt = makeText(`✦ 全领 (${doneSlots.length})`, 17, 0xFFFFFF, true);
+      cTxt.anchor.set(0.5);
+      cTxt.position.set(claimW / 2, pillH / 2);
+      claimPill.addChild(cTxt);
+      claimPill.hitArea = new PIXI.Rectangle(-4, -4, claimW + 8, pillH + 8);
+      claimPill.eventMode = 'static';
+      claimPill.cursor = 'pointer';
+      claimPill.on('pointertap', () => this._claimAllDone(doneSlots));
+      this._content.addChild(claimPill);
+    }
+  }
+
+  /** 当前选中商单的视觉大片展示卡（左 1:1 高清手绘场景图 + 右侧大号清晰标题与战利品） */
+  private _buildHeroMissionCard(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    mission: DispatchMissionDef,
+    active: ReturnType<typeof activeDispatchInSlot>,
+    done: boolean,
+  ): void {
+    const save = GameState.save;
+    const syn = computeSynergies(save);
+    const baseSec = baseIncomePerSec(save);
+
+    const card = new PIXI.Container();
+    card.position.set(x, y);
+
+    // 柔光投影 + 温润玻璃感卡片底（极轻雅不厚重）
+    const shell = new PIXI.Graphics()
+      .beginFill(0x163830, 0.14)
+      .drawRoundedRect(0, 6, w, h, 26)
+      .endFill()
+      .lineStyle(2.0, done ? COLORS.rose : 0xDFB870, 0.95)
+      .beginFill(0xFFFDF8, 0.94)
+      .drawRoundedRect(0, 0, w, h, 26)
+      .endFill();
+    card.addChild(shell);
+
+    // 左侧 1:1 高清外勤实景图（零拉伸发糊！）
+    const pad = 14;
+    const imgH = h - pad * 2;
+    const imgW = Math.min(284, Math.max(220, imgH));
+    const imgWrap = new PIXI.Container();
+    imgWrap.position.set(pad, pad);
+
+    const iBg = new PIXI.Graphics()
+      .beginFill(0x1D4037, 1)
+      .drawRoundedRect(0, 0, imgW, imgH, 20)
+      .endFill();
+    const iMask = new PIXI.Graphics()
+      .beginFill(0xFFFFFF, 1)
+      .drawRoundedRect(0, 0, imgW, imgH, 20)
+      .endFill();
+    const iSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    iSp.mask = iMask;
+    const sPath = dispatchScenePath(mission.id);
+    const fitImg = (): void => {
+      if (iSp.destroyed) return;
+      const tex = gameTexture(sPath);
+      if (!isTextureReady(tex)) return;
+      iSp.texture = tex;
+      applyFit(iSp, fitCover(tex.width, tex.height, imgW, imgH));
+    };
+    if (isTextureReady(gameTexture(sPath))) fitImg();
+    else whenTextureReady(sPath, fitImg);
+
+    const scrim = new PIXI.Sprite(getEmeraldPhotoScrim());
+    scrim.width = imgW;
+    scrim.height = Math.round(imgH * 0.52);
+    scrim.y = imgH - scrim.height;
+    scrim.mask = iMask;
+
+    const iRim = new PIXI.Graphics()
+      .lineStyle(1.6, 0xDFB870, 0.9)
+      .drawRoundedRect(0, 0, imgW, imgH, 20);
+    imgWrap.addChild(iBg, iMask, iSp, scrim, iRim);
+
+    // 左上星级章
+    const starsStr = '★'.repeat(mission.stars);
+    const starW = Math.max(60, mission.stars * 17 + 22);
+    const starBg = new PIXI.Graphics()
+      .beginFill(0x132E27, 0.82)
+      .lineStyle(1.2, 0xF2CA78, 0.9)
+      .drawRoundedRect(10, 10, starW, 28, 14)
+      .endFill();
+    const starTxt = makeText(starsStr, 15, 0xFFE182, true);
+    starTxt.anchor.set(0.5);
+    starTxt.position.set(10 + starW / 2, 24);
+    imgWrap.addChild(starBg, starTxt);
+
+    // 底部状态/耗时大字压于平滑祖母绿暗角上
+    const statusStr = done
+      ? '✦ 凯旋待开箱'
+      : active
+        ? '✦ 外勤执行中'
+        : `耗时 ${formatDuration(mission.durationSec)}`;
+    const statusTxt = makeText(statusStr, 18, done ? 0xFFB8A8 : 0xFFF7E2, true);
+    statusTxt.anchor.set(0.5, 1);
+    statusTxt.position.set(imgW / 2, imgH - 12);
+    imgWrap.addChild(statusTxt);
+    card.addChild(imgWrap);
+
+    // 右侧：高对比精简排版（需求专长 + 26px 大标题 + 简述 + 大图标战利品）
+    const rx = pad + imgW + 20;
+    const rw = w - rx - 18;
+
+    // 1. 需求专长彩色清雅角标
+    let sx = rx;
+    const reqLbl = makeText('契合专长', 15, COLORS.inkMuted, true);
+    reqLbl.anchor.set(0, 0.5);
+    reqLbl.position.set(sx, 30);
+    card.addChild(reqLbl);
+    sx += reqLbl.width + 10;
+
+    mission.requiredSpecialties.forEach((sp) => {
+      const meta = SPECIALTY_META[sp];
+      const pw = 66;
+      const pBg = new PIXI.Graphics()
+        .beginFill(meta.bg, 1)
+        .lineStyle(1.4, meta.color, 0.85)
+        .drawRoundedRect(sx, 16, pw, 28, 14)
+        .endFill();
+      const pTxt = makeText(meta.short, 15, meta.color, true);
+      pTxt.anchor.set(0.5);
+      pTxt.position.set(sx + pw / 2, 30);
+      card.addChild(pBg, pTxt);
+      sx += pw + 8;
+    });
+
+    // 2. 商单大标题（26px 深墨绿粗体）
+    const titleTxt = makeText(mission.title, 26, 0x16332D, true);
+    titleTxt.position.set(rx, 58);
+    if (titleTxt.width > rw) titleTxt.scale.set(rw / titleTxt.width);
+    card.addChild(titleTxt);
+
+    // 3. 精炼 2 行剧情说明（16px 舒展易读）
+    const descTxt = makeText(mission.desc, 16, 0x5C6E67);
+    descTxt.style.wordWrap = true;
+    descTxt.style.wordWrapWidth = rw;
+    descTxt.style.breakWords = true;
+    descTxt.style.lineHeight = 24;
+    descTxt.position.set(rx, 98);
+    card.addChild(descTxt);
+
+    // 4. 底部清晰无框战利品 2×2 陈列（大图标 + 20px 粗体数字！）
+    const estCash = Math.max(mission.minCash, baseSec * mission.cashSec) * syn.rushMult;
+    const rewards: { icon: string; val: string; col: number }[] = [
+      { icon: ICONS.coins, val: `+¥${formatMoney(estCash)}`, col: 0x9E601B },
+      { icon: ICONS.currencyRose, val: `+${mission.roses} 玫瑰`, col: COLORS.roseDeep },
+      { icon: ICONS.sideLab, val: `+${mission.inspiration} 灵感`, col: 0x266957 },
+    ];
+    if (mission.insiderTokens > 0) {
+      rewards.push({ icon: ICONS.sideStock, val: `+${mission.insiderTokens} 研报`, col: 0x264B8A });
     }
 
-    const refW = doneSlots.length > 0 ? 168 : 196;
-    const refBtn = new Button({
-      width: refW,
-      height: 44,
-      variant: 'gold',
-      fontSize: 17,
-      label: '刷新悬赏商单',
-      onTap: () => {
-        this._customTeams.clear();
-        this._customMissionIds.clear();
-        GameState.refreshDispatchBoard();
-        AudioManager.play('ui_click');
-        ToastManager.show('已刷新最新商业悬赏情报');
-      },
+    const rewBaseY = h - 98;
+    const sepLine = new PIXI.Graphics()
+      .beginFill(0xDFD0B5, 0.85)
+      .drawRect(rx, rewBaseY - 12, rw, 1.5)
+      .endFill();
+    card.addChild(sepLine);
+
+    const colW = Math.floor(rw / 2);
+    rewards.forEach((rwItem, i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const itemX = rx + col * colW;
+      const itemY = rewBaseY + 14 + row * 42;
+      const ic = makeStickerSprite(rwItem.icon, 32, 32, true);
+      ic.position.set(itemX + 16, itemY);
+      const vt = makeNumText(rwItem.val, 20, rwItem.col);
+      vt.anchor.set(0, 0.5);
+      vt.position.set(itemX + 38, itemY);
+      if (vt.width > colW - 44) vt.scale.set((colW - 44) / vt.width);
+      card.addChild(ic, vt);
     });
-    refBtn.position.set(W - PAGE_PAD - refW / 2, top + 23);
-    this._subBar.addChild(refBtn);
+
+    this._content.addChild(card);
+  }
+
+  /** 4 槽外勤实景缩略快切栏（坐落于花房浅石露台正上方，一眼看全 4 笔商单状态） */
+  private _buildMissionSlotStrip(x: number, y: number, fullW: number, h: number, now: number): void {
+    const save = GameState.save;
+    const gap = 10;
+    const slotW = Math.floor((fullW - gap * 3) / 4);
+
+    for (let slotIdx = 0; slotIdx < 4; slotIdx++) {
+      const act = activeDispatchInSlot(save, slotIdx);
+      const missionId = act ? act.missionId : (save.dispatchBoard[slotIdx] ?? 'dp_osmanthus_pick');
+      const mission = getMissionOrFallback(missionId);
+      const done = Boolean(act && now >= act.endAt);
+      const on = slotIdx === this._selectedSlot;
+
+      const tile = new PIXI.Container();
+      tile.position.set(x + slotIdx * (slotW + gap), y + (on ? -6 : 0));
+
+      const sh = new PIXI.Graphics()
+        .beginFill(0x132E27, on ? 0.28 : 0.12)
+        .drawRoundedRect(0, 4, slotW, h, 18)
+        .endFill();
+      const mask = new PIXI.Graphics()
+        .beginFill(0xFFFFFF, 1)
+        .drawRoundedRect(0, 0, slotW, h, 18)
+        .endFill();
+      const bg = new PIXI.Graphics()
+        .beginFill(0x1E4239, 1)
+        .drawRoundedRect(0, 0, slotW, h, 18)
+        .endFill();
+      const sp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      sp.mask = mask;
+      if (!on) sp.alpha = 0.85;
+      const p = dispatchScenePath(mission.id);
+      const fit = (): void => {
+        if (sp.destroyed) return;
+        const tex = gameTexture(p);
+        if (!isTextureReady(tex)) return;
+        sp.texture = tex;
+        applyFit(sp, fitCover(tex.width, tex.height, slotW, h));
+      };
+      if (isTextureReady(gameTexture(p))) fit();
+      else whenTextureReady(p, fit);
+
+      const scrim = new PIXI.Sprite(getEmeraldPhotoScrim());
+      scrim.width = slotW;
+      scrim.height = Math.round(h * 0.72);
+      scrim.y = h - scrim.height;
+      scrim.mask = mask;
+
+      const rim = new PIXI.Graphics()
+        .lineStyle(on ? 3.2 : 1.5, on ? 0xF5D27A : done ? COLORS.rose : 0xD2C3A5, 1)
+        .drawRoundedRect(0, 0, slotW, h, 18);
+
+      tile.addChild(sh, mask, bg, sp, scrim, rim);
+
+      // 左上星级
+      const starTxt = makeText('★'.repeat(mission.stars), 13, 0xFFE182, true);
+      starTxt.style.dropShadow = true;
+      starTxt.style.dropShadowColor = 0x0B1E1A;
+      starTxt.style.dropShadowBlur = 3;
+      starTxt.style.dropShadowDistance = 1;
+      starTxt.position.set(10, 8);
+      tile.addChild(starTxt);
+
+      // 右上状态角标
+      if (done) {
+        const b = new PIXI.Graphics().beginFill(COLORS.rose, 1).drawRoundedRect(slotW - 56, 7, 48, 22, 11).endFill();
+        const bt = makeText('领奖', 13, 0xFFFFFF, true);
+        bt.anchor.set(0.5);
+        bt.position.set(slotW - 32, 18);
+        tile.addChild(b, bt);
+      } else if (act) {
+        const b = new PIXI.Graphics().beginFill(0x288C68, 0.95).drawRoundedRect(slotW - 56, 7, 48, 22, 11).endFill();
+        const bt = makeText('执行', 13, 0xFFFFFF, true);
+        bt.anchor.set(0.5);
+        bt.position.set(slotW - 32, 18);
+        tile.addChild(b, bt);
+      }
+
+      // 底部清晰商单短名或倒计时
+      const bottomStr = done
+        ? '✦ 凯旋开箱'
+        : act
+          ? `余 ${formatDuration(Math.max(0, (act.endAt - now) / 1000))}`
+          : mission.title;
+      const bTxt = makeText(bottomStr, 15, done ? 0xFFB8A8 : 0xFFFDF8, true);
+      bTxt.anchor.set(0.5, 1);
+      bTxt.position.set(slotW / 2, h - 10);
+      if (bTxt.width > slotW - 20) bTxt.scale.set((slotW - 20) / bTxt.width);
+      tile.addChild(bTxt);
+      if (act && !done) {
+        this._slotTimeLabels.set(slotIdx, bTxt);
+      }
+
+      tile.hitArea = new PIXI.Rectangle(0, 0, slotW, h);
+      tile.eventMode = 'static';
+      tile.cursor = 'pointer';
+      tile.on('pointertap', () => {
+        if (this._selectedSlot === slotIdx) return;
+        AudioManager.play('ui_click');
+        this._selectedSlot = slotIdx;
+        this.rebuild();
+      });
+      this._content.addChild(tile);
+    }
+  }
+
+  /** 下半屏深祖母绿绒指挥柜：106px 帅哥半身大头像编队 + 22px 大成功暴击率 + v16 立体出击大钮 */
+  private _buildEmeraldCommandCabinet(
+    cabinetTop: number,
+    bottom: number,
+    mission: DispatchMissionDef,
+    active: ReturnType<typeof activeDispatchInSlot>,
+    done: boolean,
+  ): void {
+    const W = Game.logicWidth;
+    const save = GameState.save;
+    const now = Date.now();
+    const teamIds = active ? [...active.staffIds] : this._resolveDraftTeam(this._selectedSlot, mission);
+    const greatPct = teamIds.length > 0 ? Math.round(calcDispatchGreatChance(save, mission, teamIds) * 100) : 0;
+
+    // 1. 指挥柜顶栏（左标题 + 右 22px 暴击大数字）
+    const headY = cabinetTop + 34;
+    const hTitle = makeText(active ? '外勤小队' : '精英编队', 25, 0xFFF6DF, true);
+    hTitle.anchor.set(0, 0.5);
+    hTitle.position.set(28, headY);
+    this._content.addChild(hTitle);
+
+    if (!active) {
+      const hHint = makeText('点头像换人', 16, 0x9BC7BA, true);
+      hHint.anchor.set(0, 0.5);
+      hHint.position.set(28 + hTitle.width + 12, headY + 1);
+      this._content.addChild(hHint);
+    }
+
+    const critCol = greatPct >= 95 ? 0xFFE07D : greatPct >= 60 ? 0x7FF0AC : 0xD5E6DF;
+    const critTxt = makeText(
+      teamIds.length > 0 ? `✦ 大成功暴击 ${greatPct}%` : '请点下方空位选人',
+      22,
+      critCol,
+      true,
+    );
+    critTxt.anchor.set(1, 0.5);
+    critTxt.position.set(W - 28, headY);
+    this._content.addChild(critTxt);
+
+    // 2. 居中 1~3 枚 112px 帅哥半身大头像编队位（彻底消灭旧版 58px 小圆 + 11px 蚂蚁字！）
+    const rosterMidY = cabinetTop + 76 + Math.round((bottom - 112 - (cabinetTop + 76)) * 0.48);
+    const xs = mission.slots === 1
+      ? [W / 2]
+      : mission.slots === 2
+        ? [W / 2 - 134, W / 2 + 134]
+        : [154, W / 2, W - 154];
+
+    for (let sPos = 0; sPos < mission.slots; sPos++) {
+      const staffId = teamIds[sPos] ?? null;
+      const cx = xs[sPos];
+      const slotNode = new PIXI.Container();
+      slotNode.position.set(cx, rosterMidY);
+
+      const avatarSz = 114;
+      if (staffId) {
+        const stDef = staffById(staffId);
+        const stLv = save.staff[staffId] ?? 1;
+        const matched = mission.requiredSpecialties.includes(stDef.specialty);
+        const spMeta = SPECIALTY_META[stDef.specialty];
+
+        // 外围柔和香槟金/翡翠辉环
+        const halo = new PIXI.Graphics()
+          .beginFill(matched ? 0xF5D27A : 0x52B396, matched ? 0.24 : 0.16)
+          .drawCircle(0, -10, avatarSz / 2 + 10)
+          .endFill()
+          .lineStyle(1.8, matched ? 0xF5D27A : 0x7AB8A5, 0.9)
+          .drawCircle(0, -10, avatarSz / 2 + 5);
+        slotNode.addChild(halo);
+
+        const avatar = buildStaffBustAvatar(staffId, avatarSz, matched ? 0xF5D27A : 0x8FC4B4, true);
+        avatar.position.set(0, -10);
+        slotNode.addChild(avatar);
+
+        // 顶部契合徽章
+        const badgeText = matched ? `✓ ${spMeta.short}契合` : spMeta.short;
+        const bw = matched ? 96 : 58;
+        const bBg = new PIXI.Graphics()
+          .beginFill(matched ? 0xD88F24 : 0x1F4F43, 0.98)
+          .lineStyle(1.4, matched ? 0xFFF2C8 : 0x8AC4B2, 0.9)
+          .drawRoundedRect(-bw / 2, -avatarSz / 2 - 22, bw, 24, 12)
+          .endFill();
+        const bTxt = makeText(badgeText, 14, 0xFFFFFF, true);
+        bTxt.anchor.set(0.5);
+        bTxt.position.set(0, -avatarSz / 2 - 10);
+        slotNode.addChild(bBg, bTxt);
+
+        // 下方 20px 清晰姓名 + 星级
+        const nmTxt = makeText(stDef.name, 21, 0xFFF7E4, true);
+        nmTxt.anchor.set(0.5);
+        nmTxt.position.set(0, avatarSz / 2 + 12);
+        const stStars = '★'.repeat(Math.max(1, staffStar(stLv)));
+        const subTxt = makeText(`${spMeta.short} · ${stStars}`, 15, 0xF5D488, true);
+        subTxt.anchor.set(0.5);
+        subTxt.position.set(0, avatarSz / 2 + 37);
+        slotNode.addChild(nmTxt, subTxt);
+      } else {
+        const emptyRing = new PIXI.Graphics()
+          .lineStyle(2.4, 0xDFB870, 0.85)
+          .beginFill(0x1E4B40, 0.72)
+          .drawCircle(0, -10, avatarSz / 2)
+          .endFill();
+        const plus = makeText('+', 42, 0xF5D488, true);
+        plus.anchor.set(0.5);
+        plus.position.set(0, -13);
+        const pickLbl = makeText('点击选派', 19, 0xE2EFEA, true);
+        pickLbl.anchor.set(0.5);
+        pickLbl.position.set(0, avatarSz / 2 + 16);
+        slotNode.addChild(emptyRing, plus, pickLbl);
+      }
+
+      if (!active) {
+        slotNode.hitArea = new PIXI.Rectangle(-76, -84, 152, 186);
+        slotNode.eventMode = 'static';
+        slotNode.cursor = 'pointer';
+        slotNode.on('pointerdown', () => slotNode.scale.set(0.95));
+        const up = (): void => { slotNode.scale.set(1); };
+        slotNode.on('pointerup', up);
+        slotNode.on('pointerupoutside', up);
+        slotNode.on('pointertap', () => {
+          const anyHired = STAFF.some((s) => (save.staff[s.id] ?? 0) > 0);
+          if (!anyHired) {
+            ToastManager.show('先去底部「店员」录用帅哥精英即可编队派遣！');
+            return;
+          }
+          AudioManager.play('ui_click');
+          StaffPickerModal.pickTeamForMission(mission, teamIds, sPos, (picked) => {
+            this._customMissionIds.set(this._selectedSlot, mission.id);
+            this._customTeams.set(this._selectedSlot, picked);
+            this.rebuild();
+          });
+        });
+      }
+      this._content.addChild(slotNode);
+    }
+
+    // 3. 底部唯一核心主操作（v16 3D 琉璃大钮 或 宽幅翡翠进度条）
+    const ctaY = bottom - 48;
+    if (active) {
+      if (done) {
+        const claimBtn = this._makeV16CtaButton(584, 78, 'amber', '✦ 凯旋开箱领奖', true, () => {
+          this._claimSingleSlot(this._selectedSlot, mission, active.staffIds[0] ?? null);
+        });
+        claimBtn.position.set(W / 2, ctaY);
+        this._content.addChild(claimBtn);
+      } else {
+        const totalDur = Math.max(1, (active.endAt - active.startAt) / 1000);
+        const leftSec = Math.max(0, (active.endAt - now) / 1000);
+        const barW = 584;
+        const barH = 48;
+        const bar = new ProgressBar(barW, barH, 0x39B982, 0x0E2822, 0.96);
+        bar.progress = 1 - leftSec / totalDur;
+        bar.position.set((W - barW) / 2, ctaY - 34);
+        const barLbl = makeDisplayText(
+          `外勤执行中 · 剩余 ${formatDuration(leftSec)}`,
+          21,
+          0xFFFFFF,
+          0x123C2C,
+          3.2,
+        );
+        barLbl.anchor.set(0.5);
+        barLbl.position.set(W / 2, ctaY - 10);
+        const subHint = makeText('门店挂机产出照常生效 · 可切回主舞台继续经营', 16, 0x9BC7BA, true);
+        subHint.anchor.set(0.5);
+        subHint.position.set(W / 2, ctaY + 30);
+
+        this._liveProgressBar = bar;
+        this._liveProgressLbl = barLbl;
+        this._content.addChild(bar, barLbl, subHint);
+      }
+    } else {
+      const canSend = teamIds.length > 0;
+      const sendBtn = this._makeV16CtaButton(
+        584,
+        78,
+        canSend ? 'gold' : 'disabled',
+        canSend ? `✦ 派遣出击 · 耗时 ${formatDuration(mission.durationSec)}` : '暂无空闲精英店员',
+        canSend,
+        () => {
+          if (!canSend) {
+            ToastManager.show('请先录用更多店员或等待外勤队伍归来！');
+            return;
+          }
+          if (GameState.startDispatch(this._selectedSlot, mission.id, teamIds)) {
+            this._customTeams.delete(this._selectedSlot);
+            this._customMissionIds.delete(this._selectedSlot);
+            AudioManager.play('upgrade');
+            ToastManager.show(`✦ 小队已出发执行「${mission.title}」！`, 'success');
+          }
+        },
+      );
+      sendBtn.position.set(W / 2, ctaY);
+      this._content.addChild(sendBtn);
+      TutorialManager.registerTarget('dispatch.first_send_btn', sendBtn);
+    }
+  }
+
+  private _makeV16Pill(w: number, h: number): PIXI.Container {
+    const c = new PIXI.Container();
+    c.addChild(createNineSlice2x(V16_PILL_SPEC, w, h, false));
+    c.hitArea = new PIXI.Rectangle(-4, -4, w + 8, h + 8);
+    c.eventMode = 'static';
+    c.cursor = 'pointer';
+    c.on('pointerdown', () => c.scale.set(0.95));
+    const up = (): void => { c.scale.set(1); };
+    c.on('pointerup', up);
+    c.on('pointerupoutside', up);
+    return c;
+  }
+
+  private _makeV16CtaButton(
+    w: number,
+    h: number,
+    skin: 'amber' | 'gold' | 'disabled',
+    label: string,
+    enabled: boolean,
+    onTap: () => void,
+  ): PIXI.Container {
+    const btn = new PIXI.Container();
+    const path = skin === 'amber'
+      ? UI_SLICES.v16BtnCtaAmber
+      : skin === 'gold'
+        ? UI_SLICES.v16BtnCtaGold
+        : UI_SLICES.btnMdDisabled;
+    const spec = skin === 'disabled'
+      ? { path, pad2x: 16, left2x: 102, top2x: 70, right2x: 102, bottom2x: 70 }
+      : { path, pad2x: 8, left2x: 92, top2x: 42, right2x: 92, bottom2x: 42 };
+    btn.addChild(createNineSlice2x(spec, w, h, true));
+
+    const txt = skin === 'disabled'
+      ? makeText(label, 23, 0x7E746B, true)
+      : makeDisplayText(label, 25, 0xFFFFFF, skin === 'amber' ? 0x7E2D1D : 0x7A480B, 3.6);
+    txt.anchor.set(0.5);
+    txt.position.set(0, -1);
+    btn.addChild(txt);
+
+    btn.hitArea = new PIXI.Rectangle(-w / 2, -h / 2, w, h);
+    btn.eventMode = 'static';
+    btn.cursor = enabled ? 'pointer' : 'default';
+    btn.on('pointerdown', () => {
+      if (!enabled) return;
+      TweenManager.cancelTarget(btn.scale);
+      btn.scale.set(0.95);
+    });
+    const up = (): void => {
+      TweenManager.to({ target: btn.scale, props: { x: 1, y: 1 }, duration: 0.16, ease: Ease.easeOutBack });
+    };
+    btn.on('pointerup', up);
+    btn.on('pointerupoutside', up);
+    btn.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
+      e.stopPropagation();
+      AudioManager.play(enabled ? 'ui_click' : 'ui_deny');
+      if (enabled) onTap();
+    });
+    return btn;
   }
 
   private _resolveDraftTeam(slotIdx: number, mission: DispatchMissionDef): StaffId[] {
@@ -194,319 +934,6 @@ export class DispatchSheet extends Page {
       if (custom.length > 0) return custom.slice(0, mission.slots);
     }
     return recommendDispatchTeam(save, mission);
-  }
-
-  private _buildMissionsList(fullW: number): void {
-    for (const c of this._scroll.content.removeChildren()) c.destroy({ children: true });
-    const save = GameState.save;
-    const now = Date.now();
-    const syn = computeSynergies(save);
-    const baseSec = baseIncomePerSec(save);
-
-    let y = 2;
-    const cardH = 228;
-
-    for (let slotIdx = 0; slotIdx < 4; slotIdx++) {
-      const active = activeDispatchInSlot(save, slotIdx);
-      const missionId = active ? active.missionId : (save.dispatchBoard[slotIdx] ?? 'dp_osmanthus_pick');
-      const mission = getMissionOrFallback(missionId);
-      const done = Boolean(active && now >= active.endAt);
-
-      const card = new PIXI.Container();
-      card.position.set(0, y);
-      card.addChild(makeCouturePlaque(fullW, cardH, done, false));
-
-      // 1. 左侧：专属韩漫外勤场景插画框（166 × 196）
-      const px = 16;
-      const py = 16;
-      const pw = 166;
-      const ph = cardH - 32;
-
-      const sceneBg = new PIXI.Graphics()
-        .beginFill(0xF3E6CF, 1)
-        .drawRoundedRect(px, py, pw, ph, 20)
-        .endFill();
-      const sceneMask = new PIXI.Graphics()
-        .beginFill(0xFFFFFF, 1)
-        .drawRoundedRect(px, py, pw, ph, 20)
-        .endFill();
-      const sceneSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
-      sceneSp.mask = sceneMask;
-      const sPath = dispatchScenePath(mission.id);
-      const fitScene = (): void => {
-        if (sceneSp.destroyed) return;
-        const tex = gameTexture(sPath);
-        if (!isTextureReady(tex)) return;
-        sceneSp.texture = tex;
-        const fit = fitCover(tex.width, tex.height, pw, ph);
-        applyFit(sceneSp, { ...fit, x: px + fit.x, y: py + fit.y });
-      };
-      if (isTextureReady(gameTexture(sPath))) fitScene();
-      else whenTextureReady(sPath, fitScene);
-
-      const sceneRim = new PIXI.Graphics()
-        .lineStyle(2.0, done ? COLORS.rose : 0xDFB870, 0.96)
-        .drawRoundedRect(px, py, pw, ph, 20);
-      card.addChild(sceneBg, sceneMask, sceneSp, sceneRim);
-
-      // 插画左上角星级丝带
-      const starsStr = '★'.repeat(mission.stars);
-      const starW = Math.max(52, mission.stars * 16 + 20);
-      const starBg = new PIXI.Graphics()
-        .beginFill(0x2F1E12, 0.78)
-        .lineStyle(1.2, 0xF3D078, 0.9)
-        .drawRoundedRect(px + 8, py + 8, starW, 24, 12)
-        .endFill();
-      const starTxt = makeText(starsStr, 13, 0xFFE07D, true);
-      starTxt.anchor.set(0.5);
-      starTxt.position.set(px + 8 + starW / 2, py + 20);
-      card.addChild(starBg, starTxt);
-
-      // 插画底部耗时/状态胶囊
-      const durBadgeBg = new PIXI.Graphics()
-        .beginFill(done ? 0xC85A48 : active ? 0x2F6B48 : 0x2F1E12, 0.84)
-        .drawRoundedRect(px + 10, py + ph - 32, pw - 20, 24, 12)
-        .endFill();
-      const durLabel = done
-        ? '✦ 凯旋待领奖'
-        : active
-          ? '✦ 外勤执行中'
-          : `耗时 ${formatDuration(mission.durationSec)}`;
-      const durTxt = makeText(durLabel, 13, 0xFFFDF8, true);
-      durTxt.anchor.set(0.5);
-      durTxt.position.set(px + pw / 2, py + ph - 20);
-      card.addChild(durBadgeBg, durTxt);
-
-      // 2. 右侧顶部：商单标题 + 专长需求色章
-      const rx = 198;
-      const rw = fullW - rx - 18;
-
-      let badgeRight = rx + rw;
-      [...mission.requiredSpecialties].reverse().forEach((sp) => {
-        const meta = SPECIALTY_META[sp];
-        const bw = 64;
-        const pill = new PIXI.Graphics()
-          .beginFill(meta.bg, 1)
-          .lineStyle(1.5, meta.color, 0.92)
-          .drawRoundedRect(badgeRight - bw, 16, bw, 28, 14)
-          .endFill();
-        const pTxt = makeText(meta.short, 14, meta.color, true);
-        pTxt.anchor.set(0.5);
-        pTxt.position.set(badgeRight - bw / 2, 30);
-        card.addChild(pill, pTxt);
-        badgeRight -= bw + 6;
-      });
-
-      const titleMaxW = Math.max(160, badgeRight - rx - 8);
-      const title = makeText(mission.title, 22, COLORS.ink, true);
-      title.position.set(rx, 15);
-      if (title.width > titleMaxW) title.scale.set(titleMaxW / title.width);
-      card.addChild(title);
-
-      // 3. 右侧中部：全图标化奖励胶囊条（告别纯文字报酬串）
-      const estCash = Math.max(mission.minCash, baseSec * mission.cashSec) * syn.rushMult;
-      const rewards: { icon: string; val: string; tintBg: number }[] = [
-        { icon: ICONS.coins, val: `+¥${formatMoney(estCash)}`, tintBg: 0xFFF6E0 },
-        { icon: ICONS.currencyRose, val: `+${mission.roses}`, tintBg: 0xFFF0EC },
-        { icon: ICONS.sideLab, val: `+${mission.inspiration}`, tintBg: 0xF5F1FF },
-      ];
-      if (mission.insiderTokens > 0) {
-        rewards.push({ icon: ICONS.sideStock, val: `+${mission.insiderTokens}`, tintBg: 0xECFAF0 });
-      }
-
-      let curPillX = rx;
-      const rewY = 54;
-      rewards.forEach((rwItem) => {
-        const vTxt = makeNumText(rwItem.val, 16, COLORS.ink);
-        const pwItem = Math.round(vTxt.width + 44);
-        const bg = new PIXI.Graphics()
-          .beginFill(rwItem.tintBg, 0.96)
-          .lineStyle(1.3, 0xE5C78E, 0.9)
-          .drawRoundedRect(curPillX, rewY, pwItem, 32, 16)
-          .endFill();
-        const ic = makeStickerSprite(rwItem.icon, 24, 24, true);
-        ic.position.set(curPillX + 18, rewY + 16);
-        vTxt.anchor.set(0, 0.5);
-        vTxt.position.set(curPillX + 33, rewY + 16);
-        card.addChild(bg, ic, vTxt);
-        curPillX += pwItem + 8;
-      });
-
-      // 4. 右侧下部：左侧 1~3 个圆形帅哥头像编队槽 + 右侧暴击率徽章与操作按钮
-      const teamIds = active ? [...active.staffIds] : this._resolveDraftTeam(slotIdx, mission);
-      const greatPct = teamIds.length > 0 ? Math.round(calcDispatchGreatChance(save, mission, teamIds) * 100) : 0;
-
-      const slotStartX = rx + 30;
-      const slotCenterY = 148;
-      const slotStep = mission.slots === 3 ? 74 : 82;
-
-      for (let sPos = 0; sPos < mission.slots; sPos++) {
-        const staffId = teamIds[sPos] ?? null;
-        const cx = slotStartX + sPos * slotStep;
-        const slotNode = new PIXI.Container();
-        slotNode.position.set(cx, slotCenterY);
-
-        if (staffId) {
-          const stDef = staffById(staffId);
-          const matched = mission.requiredSpecialties.includes(stDef.specialty);
-          const avatar = buildStaffBustAvatar(staffId, 58, matched ? COLORS.rose : 0xDFB870, true);
-          slotNode.addChild(avatar);
-
-          // 专长契合小角标
-          const spMeta = SPECIALTY_META[stDef.specialty];
-          const spTag = new PIXI.Graphics()
-            .lineStyle(1.4, 0xFFFFFF, 1)
-            .beginFill(spMeta.bg, 1)
-            .drawRoundedRect(-24, -36, 48, 18, 9)
-            .endFill();
-          const spTxt = makeText(spMeta.short, 11, spMeta.color, true);
-          spTxt.anchor.set(0.5);
-          spTxt.position.set(0, -27);
-          slotNode.addChild(spTag, spTxt);
-
-          const nmBg = new PIXI.Graphics()
-            .beginFill(matched ? 0xFFF1EB : 0xFFFDF8, 0.96)
-            .lineStyle(1.2, matched ? COLORS.rose : 0xDFC492, 0.9)
-            .drawRoundedRect(-31, 24, 62, 22, 11)
-            .endFill();
-          const nmTxt = makeText(stDef.name, 13, COLORS.ink, true);
-          nmTxt.anchor.set(0.5);
-          nmTxt.position.set(0, 35);
-          if (nmTxt.width > 54) nmTxt.scale.set(54 / nmTxt.width);
-          slotNode.addChild(nmBg, nmTxt);
-        } else {
-          const emptyCircle = new PIXI.Graphics()
-            .lineStyle(2.0, COLORS.rose, 0.85)
-            .beginFill(0xFFF6F0, 0.95)
-            .drawCircle(0, 0, 29)
-            .endFill();
-          const plusTxt = makeText('+', 26, COLORS.roseDeep, true);
-          plusTxt.anchor.set(0.5);
-          plusTxt.position.set(0, -2);
-          const pickLbl = makeText('选人', 13, COLORS.roseDeep, true);
-          pickLbl.anchor.set(0.5);
-          pickLbl.position.set(0, 36);
-          slotNode.addChild(emptyCircle, plusTxt, pickLbl);
-        }
-
-        if (!active) {
-          slotNode.hitArea = new PIXI.Rectangle(-35, -38, 70, 88);
-          slotNode.eventMode = 'static';
-          slotNode.cursor = 'pointer';
-          slotNode.on('pointertap', () => {
-            if (this._scroll.dragging) return;
-            const anyHired = STAFF.some((s) => (save.staff[s.id] ?? 0) > 0);
-            if (!anyHired) {
-              ToastManager.show('先去底部「店员」录用帅哥精英即可编队派遣！');
-              return;
-            }
-            AudioManager.play('ui_click');
-            StaffPickerModal.pickTeamForMission(mission, teamIds, sPos, (picked) => {
-              this._customMissionIds.set(slotIdx, mission.id);
-              this._customTeams.set(slotIdx, picked);
-              this.rebuild();
-            });
-          });
-        }
-        card.addChild(slotNode);
-      }
-
-      // 右下行动操控区：暴击率胶囊 + 出击/进度/开箱按钮
-      const actW = 204;
-      const actCenterX = fullW - 18 - actW / 2;
-
-      const critFull = greatPct >= 95;
-      const critBg = new PIXI.Graphics()
-        .beginFill(critFull ? 0xFDE6DE : greatPct >= 60 ? 0xECFAF0 : 0xFAF1E1, 1)
-        .lineStyle(1.5, critFull ? COLORS.rose : greatPct >= 60 ? COLORS.mint : 0xDFB870, 0.95)
-        .drawRoundedRect(actCenterX - actW / 2, 102, actW, 28, 14)
-        .endFill();
-      const critStr = teamIds.length > 0
-        ? `✦ 大成功暴击 ${greatPct}%`
-        : '点击左侧圆槽选派店员';
-      const critTxt = makeText(
-        critStr,
-        14,
-        critFull ? COLORS.roseDeep : greatPct >= 60 ? COLORS.mint : COLORS.inkSoft,
-        true,
-      );
-      critTxt.anchor.set(0.5);
-      critTxt.position.set(actCenterX, 116);
-      card.addChild(critBg, critTxt);
-
-      if (active) {
-        if (done) {
-          const claimBtn = new Button({
-            width: actW,
-            height: 56,
-            variant: 'rose',
-            fontSize: 20,
-            label: '✦ 开箱领奖',
-            onTap: () => {
-              if (this._scroll.dragging) return;
-              this._claimSingleSlot(slotIdx, mission, active.staffIds[0] ?? null);
-            },
-          });
-          claimBtn.position.set(actCenterX, 170);
-          card.addChild(claimBtn);
-        } else {
-          const totalDur = Math.max(1, (active.endAt - active.startAt) / 1000);
-          const leftSec = Math.max(0, (active.endAt - now) / 1000);
-          const prog = 1 - leftSec / totalDur;
-
-          const bar = new ProgressBar(actW, 34, COLORS.mint, 0xEAD9C3, 0.96);
-          bar.progress = prog;
-          bar.position.set(actCenterX - actW / 2, 146);
-          const barLbl = makeDisplayText(
-            `剩余 ${formatDuration(leftSec)}`,
-            16,
-            0xFFFFFF,
-            0x26593A,
-            3.0,
-          );
-          barLbl.anchor.set(0.5);
-          barLbl.position.set(actCenterX, 163);
-
-          const subHint = makeText('挂机产出照常生效', 13, COLORS.inkMuted, true);
-          subHint.anchor.set(0.5);
-          subHint.position.set(actCenterX, 194);
-          card.addChild(bar, barLbl, subHint);
-        }
-      } else {
-        const canSend = teamIds.length > 0;
-        const sendBtn = new Button({
-          width: actW,
-          height: 56,
-          variant: 'gold',
-          fontSize: 19,
-          label: canSend ? '✦ 派遣出击' : '暂无空闲店员',
-          onTap: () => {
-            if (this._scroll.dragging) return;
-            if (!canSend) {
-              ToastManager.show('请先录用更多店员或等待外勤队伍归来！');
-              return;
-            }
-            if (GameState.startDispatch(slotIdx, mission.id, teamIds)) {
-              this._customTeams.delete(slotIdx);
-              this._customMissionIds.delete(slotIdx);
-              AudioManager.play('upgrade');
-              ToastManager.show(`✦ 小队已出发执行「${mission.title}」！`, 'success');
-            }
-          },
-        });
-        sendBtn.setEnabled(canSend);
-        sendBtn.position.set(actCenterX, 170);
-        card.addChild(sendBtn);
-        if (slotIdx === 0) {
-          TutorialManager.registerTarget('dispatch.first_send_btn', sendBtn);
-        }
-      }
-
-      this._scroll.content.addChild(card);
-      y += cardH + 14;
-    }
-
-    this._scroll.setContentHeight(y + 20);
   }
 
   private _claimSingleSlot(slotIdx: number, mission: DispatchMissionDef, leadStaffId: StaffId | null): void {
@@ -569,7 +996,7 @@ export class DispatchSheet extends Page {
     });
   }
 
-  /** 外勤凯旋开箱战报弹窗：领队全身像 + 场景插画 + 大图标战利品陈列 */
+  /** 外勤凯旋开箱战报弹窗 */
   private _showLootModal(loot: LootSummary): void {
     if (this._lootModal) {
       this._lootModal.destroy({ children: true });
@@ -582,14 +1009,14 @@ export class DispatchSheet extends Page {
     modal.zIndex = 98;
 
     const dim = new PIXI.Graphics()
-      .beginFill(0x1E120A, 0.62)
+      .beginFill(0x0A1C17, 0.68)
       .drawRect(0, 0, W, H)
       .endFill();
     dim.eventMode = 'static';
     modal.addChild(dim);
 
     const cw = 640;
-    const ch = 640;
+    const ch = 646;
     const card = new PIXI.Container();
     card.position.set(W / 2, H / 2);
     card.pivot.set(cw / 2, ch / 2);
@@ -599,16 +1026,15 @@ export class DispatchSheet extends Page {
     card.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, cw, ch, 30, {
       fill: 0xFFFDF8,
       borderColor: loot.greatSuccess ? COLORS.rose : 0xDFB870,
-      borderWidth: 3.0,
+      borderWidth: 2.8,
     }));
 
-    // 顶部横幅插画舞台（场景背景 + 领队帅哥立绘）
     const bannerX = 22;
     const bannerY = 22;
     const bannerW = cw - 44;
-    const bannerH = 238;
+    const bannerH = 240;
     const bFallback = new PIXI.Graphics()
-      .beginFill(0xF8EBD4, 1)
+      .beginFill(0x1B3E35, 1)
       .drawRoundedRect(bannerX, bannerY, bannerW, bannerH, 22)
       .endFill();
     const bMask = new PIXI.Graphics()
@@ -629,11 +1055,12 @@ export class DispatchSheet extends Page {
     if (isTextureReady(gameTexture(sPath))) fitB();
     else whenTextureReady(sPath, fitB);
 
-    const bOverlay = new PIXI.Graphics()
-      .beginFill(0x2B190E, 0.22)
-      .drawRoundedRect(bannerX, bannerY, bannerW, bannerH, 22)
-      .endFill();
-    card.addChild(bFallback, bMask, bSp, bOverlay);
+    const bScrim = new PIXI.Sprite(getEmeraldPhotoScrim());
+    bScrim.position.set(bannerX, bannerY + bannerH - 130);
+    bScrim.width = bannerW;
+    bScrim.height = 130;
+    bScrim.mask = bMask;
+    card.addChild(bFallback, bMask, bSp, bScrim);
 
     if (loot.leadStaffId) {
       const figMask = new PIXI.Graphics()
@@ -649,39 +1076,37 @@ export class DispatchSheet extends Page {
     }
 
     const bRim = new PIXI.Graphics()
-      .lineStyle(2.2, loot.greatSuccess ? COLORS.rose : 0xDFB870, 0.95)
+      .lineStyle(2.0, loot.greatSuccess ? COLORS.rose : 0xDFB870, 0.95)
       .drawRoundedRect(bannerX, bannerY, bannerW, bannerH, 22);
-    drawDiamondStar(bRim, bannerX + 34, bannerY + 34, 9, 0xFFE382, 0.98);
-    drawDiamondStar(bRim, bannerX + bannerW - 34, bannerY + 40, 8, 0xFFE382, 0.95);
+    drawDiamondStar(bRim, bannerX + 34, bannerY + 34, 8, 0xFFE382, 0.96);
+    drawDiamondStar(bRim, bannerX + bannerW - 34, bannerY + 40, 7, 0xFFE382, 0.92);
     card.addChild(bRim);
 
-    // 凯旋丝带标语
-    const ribbonW = 360;
+    const ribbonW = 376;
     const ribbon = new PIXI.Graphics()
-      .lineStyle(2.0, 0xFFF7E2, 1)
-      .beginFill(loot.greatSuccess ? COLORS.rose : 0xD8962E, 1)
+      .lineStyle(1.8, 0xFFF7E2, 1)
+      .beginFill(loot.greatSuccess ? COLORS.rose : 0x206853, 1)
       .drawRoundedRect((cw - ribbonW) / 2, bannerY + bannerH - 22, ribbonW, 44, 22)
       .endFill();
     const ribStr = loot.greatSuccess ? '✦ 2.3倍大成功暴击 · 满载而归 ✦' : '✦ 外勤圆满凯旋 · 战利品到账 ✦';
-    const ribTxt = makeDisplayText(ribStr, 19, 0xFFFFFF, loot.greatSuccess ? 0x8C2E24 : 0x7A4E10, 3.0);
+    const ribTxt = makeDisplayText(ribStr, 19, 0xFFFFFF, loot.greatSuccess ? 0x8C2E24 : 0x0E3A2D, 2.8);
     ribTxt.anchor.set(0.5);
     ribTxt.position.set(cw / 2, bannerY + bannerH);
     card.addChild(ribbon, ribTxt);
 
-    const titleTxt = makeText(loot.title, 24, COLORS.ink, true);
+    const titleTxt = makeText(loot.title, 26, 0x16332D, true);
     titleTxt.anchor.set(0.5);
-    titleTxt.position.set(cw / 2, 306);
+    titleTxt.position.set(cw / 2, 308);
     if (titleTxt.width > cw - 60) titleTxt.scale.set((cw - 60) / titleTxt.width);
     card.addChild(titleTxt);
 
-    // 大尺寸奖励图格陈列
     const items: { icon: string; name: string; val: string }[] = [
       { icon: ICONS.coins, name: '营业现金', val: `+¥${formatMoney(loot.cash)}` },
       { icon: ICONS.currencyRose, name: '心动玫瑰', val: `+${loot.roses}` },
       { icon: ICONS.sideLab, name: '研发灵感', val: `+${loot.inspiration}` },
     ];
     if (loot.insiderTokens > 0) {
-      items.push({ icon: ICONS.sideStock, name: '内幕研报券', val: `+${loot.insiderTokens}` });
+      items.push({ icon: ICONS.sideStock, name: '内幕研报', val: `+${loot.insiderTokens}` });
     }
 
     const boxGap = 14;
@@ -689,34 +1114,29 @@ export class DispatchSheet extends Page {
     const boxH = 166;
     const totalBoxesW = items.length * boxW + (items.length - 1) * boxGap;
     const startX = Math.round((cw - totalBoxesW) / 2);
-    const boxY = 344;
+    const boxY = 346;
 
     items.forEach((it, idx) => {
       const bx = startX + idx * (boxW + boxGap);
       const cell = new PIXI.Container();
       cell.position.set(bx, boxY);
-      cell.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, boxW, boxH, 20, {
-        fill: 0xFFF7E8,
-        borderColor: loot.greatSuccess ? COLORS.rose : 0xDFB870,
-        borderWidth: 1.8,
-      }));
-      const halo = new PIXI.Graphics()
-        .beginFill(0xFFFDF9, 0.95)
-        .drawCircle(boxW / 2, 56, 36)
-        .endFill();
-      const ic = makeStickerSprite(it.icon, 62, 62, true);
+      cell.addChild(
+        new PIXI.Graphics()
+          .beginFill(0xF2F7F4, 0.96)
+          .lineStyle(1.4, 0xCBDCD4, 1)
+          .drawRoundedRect(0, 0, boxW, boxH, 22)
+          .endFill(),
+      );
+      const ic = makeStickerSprite(it.icon, 64, 64, true);
       ic.position.set(boxW / 2, 56);
-
       const vNode = makeNumText(it.val, 22, COLORS.roseDeep);
       vNode.anchor.set(0.5);
       vNode.position.set(boxW / 2, 114);
       if (vNode.width > boxW - 16) vNode.scale.set((boxW - 16) / vNode.width);
-
-      const nNode = makeText(it.name, 14, COLORS.inkSoft, true);
+      const nNode = makeText(it.name, 16, 0x3D5750, true);
       nNode.anchor.set(0.5);
       nNode.position.set(boxW / 2, 144);
-
-      cell.addChild(halo, ic, vNode, nNode);
+      cell.addChild(ic, vNode, nNode);
       card.addChild(cell);
     });
 
@@ -735,14 +1155,7 @@ export class DispatchSheet extends Page {
     };
 
     dim.on('pointertap', closeLoot);
-    const okBtn = new Button({
-      width: 320,
-      height: 62,
-      variant: 'rose',
-      fontSize: 22,
-      label: '✦ 收入囊中',
-      onTap: closeLoot,
-    });
+    const okBtn = this._makeV16CtaButton(340, 68, 'amber', '✦ 收入囊中', true, closeLoot);
     okBtn.position.set(cw / 2, ch - 52);
     card.addChild(okBtn);
 

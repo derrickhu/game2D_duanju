@@ -173,6 +173,17 @@ export function shopInteriorPath(id: ShopId): string {
   return SHOP_INTERIORS[id];
 }
 
+/** v15 商业外勤 & 晚星风投：专属全幅实景氛围与丝绒底柜资产（走 scene_ 前缀自动上 CDN，零首包增量） */
+export const DISPATCH_UI_ASSETS = {
+  salonBg: 'subpkg_images/scene_dispatch_bg.jpg',
+  cabinetBg: 'subpkg_images/scene_dispatch_cabinet_bg.jpg',
+} as const;
+
+export const STOCK_UI_ASSETS = {
+  penthouseBg: 'subpkg_images/scene_stock_bg.jpg',
+  cabinetBg: 'subpkg_images/scene_stock_cabinet_bg.jpg',
+} as const;
+
 /** v14 商业外勤委托专属场景插画映射 */
 export const DISPATCH_SCENE_IMAGES: Readonly<Record<string, string>> = {
   dp_osmanthus_pick: 'subpkg_images/v14_dp_orchard.jpg',
