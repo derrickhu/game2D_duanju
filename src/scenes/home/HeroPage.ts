@@ -1,10 +1,22 @@
 /**
- * 心动伙伴页（恢复原版高级纯色柔光背景 + 完整全身男主立绘 + 右侧双金线雕花档案卡 + 2×3 记忆典藏印章卡）：
- * - 背景采用干净纯粹的暖奶油香槟渐变（暗面模式切换为丝绒酒红暗夜纯色），零杂乱街景干扰，凸显男主修长全身比例与高级感；
- * - 左侧完整呈现从头顶到皮鞋的全身立绘与双金椭圆舞台光圈，右侧为高定双金线档案卡与 2×3 记忆邮票矩阵，底部为 9 男主肖像轮播台。
+ * 心动伙伴页（`HeroPage` · v16 金色玫瑰沙龙 × 深皇室酒红丝绒 × 全幅韩漫 CG 典藏重构版）：
+ * - 与「爆品研发（可可棕）」「商业外勤（祖母绿）」「晚星风投（午夜蓝）」组成四色强分层高定视觉体系，
+ *   以「金色巴黎玫瑰回廊（暗面切入星空酒红舞厅） × 深皇室酒红丝绒典藏柜」营造沉浸式高奢女性向氛围；
+ * - 彻底告别旧版左右挤迫、全屏惨白与 6 个空荡文字灰格：
+ *   上半全幅沙龙舞台将男主以 1.35× 大气立绘居中偏左展示，右侧悬浮轻雅无重框杂志档案与专属特权卡；
+ *   下半深酒红丝绒柜以 2D 纤细双金线 `✦` 分隔，直出 3×2 全幅韩漫 CG 海报卡（暗面切为 9:16 电影竖幅海报）、
+ *   `v16` 立体鎏金送花主钮与无缝融合的 9 男主肖像轮播坞；未结识男主全程采用高级灰真剪影保神秘感。
  */
 import * as PIXI from 'pixi.js';
-import { ICONS, UI_SLICES, heroFigurePath, heroPortraitPath } from '@/data/art';
+import {
+  HERO_THUMB_POOL,
+  HERO_UI_ASSETS,
+  ICONS,
+  UI_SLICES,
+  heroFigurePath,
+  heroPortraitPath,
+  heroVideoThumbPath,
+} from '@/data/art';
 import { BOND_LEVELS, MAX_BOND } from '@/data/balance';
 import { HEROES, bondTitle, heroById, type HeroDef, type HeroId } from '@/data/story';
 import { shopById } from '@/data/world';
@@ -17,21 +29,27 @@ import { playStory } from '@/services/StoryService';
 import { bondRoseCost, bondUpgradeCost, canAffordBond } from '@/sim/economy';
 import { formatMoney } from '@/sim/format';
 import { bondBlockReason, effectiveBond, isVideoAdPending, isVideoUnlocked } from '@/sim/unlocks';
-import { Button } from '@/ui/Button';
 import { drawDiamondStar } from '@/ui/EditorialIcons';
 import { PAGE_PAD, Page } from '@/ui/Page';
 import {
   COLORS,
   createNineSlice2x,
   drawHearts,
-  drawNoirCard,
-  makeCouturePlaque,
-  makeMemoryStamp,
-  makeRibbonBanner,
+  makeDisplayText,
   makeStickerSprite,
   makeText,
+  verticalGradientTexture,
 } from '@/ui/theme';
-import { applySilhouette, gameTexture, isTextureReady, showFigure, whenTextureReady } from '@/utils/assets';
+import {
+  applyFit,
+  applySilhouette,
+  fitCover,
+  gameTexture,
+  isTextureReady,
+  showFigure,
+  watchTextures,
+  whenTextureReady,
+} from '@/utils/assets';
 import {
   bondVideoCondition,
   endingCondition,
@@ -41,13 +59,40 @@ import {
   metCondition,
 } from './heroInfo';
 
-const FIG_COL = 334;
-const SWIPE = 64;
-const STRIP_H = 106;
-const AVATAR = 62;
-const TAB_H = 46;
+const SWIPE = 56;
+const AVATAR = 58;
+
+const V16_PILL_SPEC = {
+  path: UI_SLICES.v16PillIvoryGold,
+  pad2x: 4,
+  left2x: 68,
+  top2x: 24,
+  right2x: 68,
+  bottom2x: 24,
+} as const;
 
 type HeroTab = 'seen' | 'hidden';
+
+let _wineScrimTex: PIXI.Texture | null = null;
+function getWinePhotoScrim(): PIXI.Texture {
+  if (_wineScrimTex) return _wineScrimTex;
+  const w = 4;
+  const h = 96;
+  const pixels = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const t = y / (h - 1);
+    const a = Math.round(Math.pow(t, 1.45) * 235);
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      pixels[idx] = 24;
+      pixels[idx + 1] = 6;
+      pixels[idx + 2] = 14;
+      pixels[idx + 3] = a;
+    }
+  }
+  _wineScrimTex = new PIXI.Texture(PIXI.BaseTexture.fromBuffer(pixels, w, h));
+  return _wineScrimTex;
+}
 
 function shortUnlockTag(fullHint: string): string {
   const chMatch = fullHint.match(/第\s*(\d+)\s*章/);
@@ -75,24 +120,34 @@ function formatHeroSkillValue(skill: HeroDef['skill'], level: number): string {
 }
 
 export class HeroPage extends Page {
+  // 分层容器严格按景深排列：上半实景 -> 居中大气立绘 -> 下半深酒红丝绒柜（压住立绘下沿营造 2.5D 景深！）-> 上下交互层
+  private readonly _upperBackdrop = new PIXI.Container();
+  private readonly _figureLayer = new PIXI.Container();
   private readonly _figure = new PIXI.Sprite();
-  private readonly _stage = new PIXI.Graphics();
   private readonly _swipeZone = new PIXI.Graphics();
-  private readonly _info = new PIXI.Container();
+  private readonly _cabinetBackdrop = new PIXI.Container();
+  private readonly _upperOverlay = new PIXI.Container();
+  private readonly _cabinetContent = new PIXI.Container();
   private readonly _avatars = new PIXI.Container();
+
   private readonly _dots = new Map<HeroId, PIXI.Graphics>();
-  private readonly _stamps: PIXI.Container[] = [];
-  private _investBtn: Button | null = null;
+  private _stamps: PIXI.Container[] = [];
+  private _investWrap: PIXI.Container | null = null;
+  private _investEnabled = false;
   private _id: HeroId = HEROES[0].id;
   private _tab: HeroTab = 'seen';
+  private _explicitShow = false;
   private _pressX: number | null = null;
   private _pressY = 0;
   private _onOpenChat?: (heroId: HeroId) => void;
 
   constructor(onOpenChat?: (heroId: HeroId) => void) {
     super('心动伙伴');
+    this.hideDefaultBg = true;
     this._onOpenChat = onOpenChat;
     this._figure.anchor.set(0.5, 1);
+    this._figureLayer.addChild(this._figure);
+
     this._swipeZone.eventMode = 'static';
     this._swipeZone.on('pointerdown', (e: PIXI.FederatedPointerEvent) => {
       this._pressX = e.global.x / Game.scale;
@@ -107,10 +162,20 @@ export class HeroPage extends Page {
     };
     this._swipeZone.on('pointerup', end);
     this._swipeZone.on('pointerupoutside', end);
-    this.body.addChild(this._stage, this._figure, this._swipeZone, this._info, this._avatars);
+
+    this.body.addChild(
+      this._upperBackdrop,
+      this._figureLayer,
+      this._swipeZone,
+      this._upperOverlay,
+      this._cabinetBackdrop,
+      this._cabinetContent,
+      this._avatars,
+    );
   }
 
   show(id: HeroId): void {
+    this._explicitShow = true;
     if (this.isOpen && this._id !== id) {
       this._switchTo(id, 0);
       return;
@@ -121,14 +186,34 @@ export class HeroPage extends Page {
 
   protected override onOpen(): void {
     AudioManager.playBgm('romance');
-    this.setDarkTheme(this._tab === 'hidden');
-    for (const hero of HEROES) {
-      gameTexture(heroFigurePath(hero.id));
-      gameTexture(heroPortraitPath(hero.id));
+    const save = GameState.save;
+    // 若未指定特定男主且当前聚焦位尚未邂逅，自动聚焦首位已邂逅男主，进门即见高光真容！
+    if (!this._explicitShow && effectiveBond(save, this._id) <= 0) {
+      const firstMet = HEROES.find((h) => effectiveBond(save, h.id) > 0);
+      if (firstMet) this._id = firstMet.id;
     }
+    this.setDarkTheme(this._tab === 'hidden');
+
+    const cgPaths = HERO_THUMB_POOL[this._id] ?? [];
+    watchTextures(
+      [
+        HERO_UI_ASSETS.salonBg,
+        HERO_UI_ASSETS.noirBg,
+        HERO_UI_ASSETS.cabinetBg,
+        UI_SLICES.v16PillIvoryGold,
+        UI_SLICES.v16BtnCtaAmber,
+        UI_SLICES.v16BtnCtaGold,
+        ...HEROES.flatMap((h) => [heroFigurePath(h.id), heroPortraitPath(h.id)]),
+        ...cgPaths,
+      ],
+      () => {
+        if (this.isOpen) this.rebuild();
+      },
+    );
   }
 
   protected override onClose(): void {
+    this._explicitShow = false;
     AudioManager.playBgm('home');
   }
 
@@ -138,8 +223,11 @@ export class HeroPage extends Page {
       if (dot) dot.visible = heroHasNews(hero);
     }
     const hero = heroById(this._id);
-    if (!this._investBtn || !hero.shop) return;
-    this._investBtn.setEnabled(canAffordBond(GameState.save, hero.id));
+    if (!this._investWrap || !hero.shop) return;
+    const canNow = canAffordBond(GameState.save, hero.id);
+    if (canNow !== this._investEnabled) {
+      this.rebuild();
+    }
   }
 
   protected layoutBody(top: number, bottom: number): void {
@@ -149,9 +237,16 @@ export class HeroPage extends Page {
       this._tab = 'seen';
       this.setDarkTheme(false);
     }
-    const mainBottom = bottom - STRIP_H;
-    this._layoutFigure(hero, met, top, mainBottom);
-    this._layoutInfo(hero, met, top, mainBottom);
+
+    const bodyH = bottom - top;
+    const cabinetH = Math.max(572, Math.min(626, Math.round(bodyH * 0.495)));
+    const cabinetTop = bottom - cabinetH;
+
+    this._buildUpperBackdrop(top, cabinetTop);
+    this._layoutFigure(hero, met, top, cabinetTop);
+    this._buildUpperOverlay(hero, met, top, cabinetTop);
+    this._buildCabinetBackdrop(cabinetTop);
+    this._buildCabinetContent(hero, met, cabinetTop, bottom);
     this._layoutAvatars(bottom);
   }
 
@@ -164,81 +259,812 @@ export class HeroPage extends Page {
 
   private _switchTo(id: HeroId, dir: number): void {
     this._id = id;
+    const cgPaths = HERO_THUMB_POOL[id] ?? [];
+    watchTextures([heroFigurePath(id), heroPortraitPath(id), ...cgPaths], () => {
+      if (this.isOpen && this._id === id) this.rebuild();
+    });
     this.rebuild();
     const fx = this._figure.x;
-    TweenManager.cancelTarget(this._figure);
-    TweenManager.cancelTarget(this._info);
     const figAlpha = this._figure.alpha;
-    this._figure.x = fx + dir * 72;
+    TweenManager.cancelTarget(this._figure);
+    TweenManager.cancelTarget(this._upperOverlay);
+    this._figure.x = fx + dir * 64;
     this._figure.alpha = 0;
     TweenManager.to({ target: this._figure, props: { x: fx, alpha: figAlpha }, duration: 0.26, ease: Ease.easeOutQuad });
-    this._info.alpha = 0;
-    this._info.x = dir * 18;
-    TweenManager.to({ target: this._info, props: { alpha: 1, x: 0 }, duration: 0.24, ease: Ease.easeOutQuad });
+    this._upperOverlay.alpha = 0;
+    this._upperOverlay.x = dir * 16;
+    TweenManager.to({ target: this._upperOverlay, props: { alpha: 1, x: 0 }, duration: 0.24, ease: Ease.easeOutQuad });
   }
 
-  private _layoutFigure(hero: HeroDef, met: boolean, top: number, bottom: number): void {
-    const cx = FIG_COL / 2 + 6;
-    const figBottom = bottom - 6;
-    const figH = bottom - top - 14;
+  /** 上半全幅实景：日间=金色巴黎玫瑰回廊；暗面=星空酒红舞厅 */
+  private _buildUpperBackdrop(top: number, cabinetTop: number): void {
+    for (const c of this._upperBackdrop.removeChildren()) c.destroy({ children: true });
+    const W = Game.logicWidth;
+    const H = Game.logicHeight;
     const dark = this.isDarkTheme;
-    const g = this._stage.clear();
-    const cy = top + figH * 0.44;
-    const glowCol = met ? hero.accentColor : 0x7E8799;
-    for (let i = 8; i > 0; i--) {
-      g.beginFill(glowCol, dark ? 0.04 : 0.028)
-        .drawEllipse(cx, cy, (FIG_COL * 0.58 * i) / 8, (figH * 0.48 * i) / 8)
-        .endFill();
-    }
-    g.lineStyle(2.2, met ? (dark ? COLORS.champagne : COLORS.borderGold) : 0xB8BFC9, 0.78)
-      .drawEllipse(cx, figBottom - 4, 124, 22);
-    g.lineStyle(1.2, met ? (dark ? COLORS.champagne : COLORS.rose) : 0xA8B0BC, 0.34)
-      .drawEllipse(cx, figBottom - 4, 158, 30);
+
+    const baseFill = new PIXI.Graphics()
+      .beginFill(dark ? 0x1A060E : 0xFBF2EA, 1)
+      .drawRect(0, 0, W, H)
+      .endFill();
+    this._upperBackdrop.addChild(baseFill);
+
+    const bgPath = dark ? HERO_UI_ASSETS.noirBg : HERO_UI_ASSETS.salonBg;
+    const bgSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    const applyBg = (): void => {
+      if (bgSp.destroyed) return;
+      const tex = gameTexture(bgPath);
+      if (!isTextureReady(tex)) return;
+      bgSp.texture = tex;
+      const targetBottom = cabinetTop + 34;
+      const s = Math.max(W / tex.width, targetBottom / tex.height);
+      bgSp.scale.set(s);
+      bgSp.x = (W - tex.width * s) / 2;
+      bgSp.y = Math.min(0, targetBottom - tex.height * s);
+    };
+    applyBg();
+    whenTextureReady(bgPath, applyBg);
+    this._upperBackdrop.addChild(bgSp);
+
+    // 顶部柔和光雾，确保顶栏返回键、标题与玫瑰/现金胶囊 100% 锐利可读
+    const topMist = new PIXI.Sprite(
+      dark
+        ? verticalGradientTexture(0x16050D, 0x260A16, 0x260A16, 64)
+        : verticalGradientTexture(0xFFFBF7, 0xFDF2EC, 0xFDF2EC, 64),
+    );
+    topMist.width = W;
+    topMist.height = top + 34;
+    topMist.alpha = dark ? 0.56 : 0.44;
+    this._upperBackdrop.addChild(topMist);
+  }
+
+  /** 大气 1.35× 男主舞台立绘（下摆自然收进酒红丝绒柜背后，呈现杂志封面级 2.5D 层次！） */
+  private _layoutFigure(hero: HeroDef, met: boolean, top: number, cabinetTop: number): void {
+    const W = Game.logicWidth;
+    const dark = this.isDarkTheme;
+    const stageTop = top + 46;
+    const upperH = cabinetTop - stageTop;
+    // 立绘整体高出上半舞台 ~42%，头顶稳居顶部胶囊下方留出 12px 呼吸感，下摆优雅藏入丝绒柜台后
+    const figH = Math.round(upperH * 1.42);
+    const figBottom = Math.round(stageTop + 12 + figH);
+    const targetCx = 208;
 
     TweenManager.cancelTarget(this._figure);
-    this._figure.position.set(cx, figBottom);
+    this._figure.position.set(targetCx, figBottom);
     this._figure.tint = 0xffffff;
     this._figure.filters = null;
     if (!met) {
       applySilhouette(this._figure, dark ? 'dark' : 'cool');
     }
-    this._figure.alpha = met ? 1 : 0.88;
-    const infoLeft = FIG_COL + 6;
-    showFigure(this._figure, heroFigurePath(hero.id), Game.logicWidth - 8, figH, () => {
+    this._figure.alpha = 1;
+
+    showFigure(this._figure, heroFigurePath(hero.id), 430, figH, () => {
       const half = this._figure.width / 2;
-      let x = cx;
-      if (x - half < 4) x = 4 + half;
-      if (x + half > infoLeft + 24) x = infoLeft + 24 - half;
+      let x = targetCx;
+      if (x - half < 8) x = 8 + half;
+      if (x + half > 410) x = 410 - half;
       this._figure.position.set(x, figBottom);
     }, 'height');
 
-    this._swipeZone.clear().beginFill(0x000000, 0.001).drawRect(0, top, FIG_COL + 8, bottom - top).endFill();
+    this._swipeZone.clear()
+      .beginFill(0x000000, 0.001)
+      .drawRect(0, top, W, cabinetTop - top)
+      .endFill();
   }
 
+  /** 上半舞台浮层：顶部 v16 胶囊（左状态 / 右微聊） + 右侧轻雅杂志排版姓名与特权玻璃卡（零套娃方框！） */
+  private _buildUpperOverlay(hero: HeroDef, met: boolean, top: number, cabinetTop: number): void {
+    for (const c of this._upperOverlay.removeChildren()) c.destroy({ children: true });
+    const W = Game.logicWidth;
+    const save = GameState.save;
+    const dark = this.isDarkTheme;
+    const bond = effectiveBond(save, hero.id);
+
+    // 1. 顶部浮角胶囊栏（与研发 / 外勤 / 风投统一 v16 质感）
+    const pillH = 44;
+    const stageStr = bond > 0
+      ? `♥ ${BOND_LEVELS[bond - 1].stage}${hero.shop ? ` · 门店 ×${BOND_LEVELS[bond - 1].incomeMult}` : ' · 主线宿命'}`
+      : '✦ 尚未邂逅 · 神秘伙伴';
+    const leftTxt = makeText(stageStr, 16, dark ? 0xFFE8B8 : 0x5E2031, true);
+    const leftW = Math.min(276, Math.max(182, Math.round(leftTxt.width + 38)));
+    const leftPill = new PIXI.Container();
+    leftPill.position.set(PAGE_PAD, top + 2);
+    if (dark) {
+      leftPill.addChild(
+        new PIXI.Graphics()
+          .lineStyle(1.4, 0xDFB870, 0.85)
+          .beginFill(0x2F0D1B, 0.88)
+          .drawRoundedRect(0, 0, leftW, pillH, pillH / 2)
+          .endFill(),
+      );
+    } else {
+      leftPill.addChild(createNineSlice2x(V16_PILL_SPEC, leftW, pillH, false));
+    }
+    leftTxt.anchor.set(0.5);
+    leftTxt.position.set(leftW / 2, pillH / 2);
+    if (leftTxt.width > leftW - 24) leftTxt.scale.set((leftW - 24) / leftTxt.width);
+    leftPill.addChild(leftTxt);
+    this._upperOverlay.addChild(leftPill);
+
+    if (met && hero.shop && this._onOpenChat) {
+      const chatW = 126;
+      const chatPill = new PIXI.Container();
+      chatPill.position.set(W - PAGE_PAD - chatW, top + 2);
+      if (dark) {
+        chatPill.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.4, 0xDFB870, 0.85)
+            .beginFill(0x2F0D1B, 0.88)
+            .drawRoundedRect(0, 0, chatW, pillH, pillH / 2)
+            .endFill(),
+        );
+      } else {
+        chatPill.addChild(createNineSlice2x(V16_PILL_SPEC, chatW, pillH, false));
+      }
+      const pIco = makeStickerSprite(ICONS.phone, 28, 28, true);
+      pIco.position.set(30, pillH / 2);
+      const pTxt = makeText('微聊', 18, dark ? 0xFFE8B8 : COLORS.ink, true);
+      pTxt.anchor.set(0, 0.5);
+      pTxt.position.set(50, pillH / 2);
+      chatPill.addChild(pIco, pTxt);
+      chatPill.hitArea = new PIXI.Rectangle(-4, -4, chatW + 8, pillH + 8);
+      chatPill.eventMode = 'static';
+      chatPill.cursor = 'pointer';
+      chatPill.on('pointerdown', () => chatPill.scale.set(0.95));
+      const up = (): void => { chatPill.scale.set(1); };
+      chatPill.on('pointerup', up);
+      chatPill.on('pointerupoutside', up);
+      chatPill.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
+        e.stopPropagation();
+        AudioManager.play('ui_click');
+        this.close(true);
+        this._onOpenChat?.(hero.id);
+      });
+      this._upperOverlay.addChild(chatPill);
+    }
+
+    // 2. 右侧杂志风人物档案悬浮块（垂直居中于上半舞台）
+    const rx = 382;
+    const rw = W - PAGE_PAD - rx;
+    const blockH = 290;
+    const stageMidY = top + 52 + Math.round((cabinetTop - 16 - (top + 52)) * 0.50);
+    let y = Math.max(top + 60, stageMidY - Math.round(blockH / 2));
+
+    // 2a. 大号杂志衬线感姓名（带轻雅珠光/暗夜描边，直接浮于花廊日光上！）
+    const nameTxt = makeText(met ? hero.name : '？？？', 46, dark ? 0xFFF2D6 : 0x2E111C, true);
+    nameTxt.style.letterSpacing = 5;
+    nameTxt.style.stroke = dark ? 0x1D0710 : 0xFFFBF7;
+    nameTxt.style.strokeThickness = dark ? 4 : 5;
+    nameTxt.style.lineJoin = 'round';
+    nameTxt.position.set(rx, y);
+    if (nameTxt.width > rw) nameTxt.scale.set(rw / nameTxt.width);
+    this._upperOverlay.addChild(nameTxt);
+    y += 58;
+
+    // 2b. 身份与所属产业副标题
+    const where = hero.shop ? shopById(hero.shop).name : '主线宿命';
+    const subStr = met ? `${hero.title}  ·  ${where}` : `神秘合伙人  ·  ${metCondition(hero)}`;
+    const subTxt = makeText(subStr, 18, dark ? 0xF0D2D9 : 0x5B2231, true);
+    subTxt.style.stroke = dark ? 0x1D0710 : 0xFFFDF8;
+    subTxt.style.strokeThickness = 4;
+    subTxt.style.lineJoin = 'round';
+    subTxt.position.set(rx, y);
+    if (subTxt.width > rw) subTxt.scale.set(rw / subTxt.width);
+    this._upperOverlay.addChild(subTxt);
+    y += 32;
+
+    // 2c. 饱满心动红心排 + 关系阶段（配轻盈珠光铭牌底，日光下空心桃心也一清二楚）
+    const hearts = drawHearts(new PIXI.Graphics(), bond, MAX_BOND, 11.5, 6.5, dark);
+    const heartLbl = makeText(
+      bond > 0 ? BOND_LEVELS[bond - 1].stage : '尚未邂逅',
+      16,
+      dark ? 0xF7D794 : 0x8F233C,
+      true,
+    );
+    const heartPadL = 14;
+    const heartGap = 10;
+    const heartPadR = 16;
+    const heartPillW = Math.min(rw, Math.round(heartPadL + hearts.width + heartGap + heartLbl.width + heartPadR));
+    const heartPillH = 34;
+    const heartPill = new PIXI.Container();
+    heartPill.position.set(rx, y + 2);
+    heartPill.addChild(
+      new PIXI.Graphics()
+        .lineStyle(1.1, dark ? 0xDFB870 : 0xDFB690, dark ? 0.52 : 0.68)
+        .beginFill(dark ? 0x260A15 : 0xFFFBF6, dark ? 0.78 : 0.86)
+        .drawRoundedRect(0, 0, heartPillW, heartPillH, heartPillH / 2)
+        .endFill(),
+    );
+    hearts.position.set(heartPadL + 13, heartPillH / 2);
+    heartLbl.anchor.set(0, 0.5);
+    heartLbl.position.set(heartPadL + hearts.width + heartGap, heartPillH / 2);
+    const maxLblW = heartPillW - (heartPadL + hearts.width + heartGap) - heartPadR + 4;
+    if (heartLbl.width > maxLblW) heartLbl.scale.set(Math.max(0.6, maxLblW / heartLbl.width));
+    heartPill.addChild(hearts, heartLbl);
+    this._upperOverlay.addChild(heartPill);
+    y += 46;
+
+    // 2d. 轻盈磨砂香槟丝绒「专属特权卡」（单一通透玻璃卡，绝不套娃！）
+    const perkH = 142;
+    const perk = new PIXI.Container();
+    perk.position.set(rx, y);
+    perk.addChild(
+      new PIXI.Graphics()
+        .beginFill(dark ? 0x0A0206 : 0x5E2836, dark ? 0.35 : 0.12)
+        .drawRoundedRect(0, 5, rw, perkH, 20)
+        .endFill()
+        .lineStyle(1.6, dark ? 0xDFB870 : 0xE2BA78, dark ? 0.82 : 0.94)
+        .beginFill(dark ? 0x2B0C18 : 0xFFFDF9, dark ? 0.88 : 0.90)
+        .drawRoundedRect(0, 0, rw, perkH, 20)
+        .endFill(),
+    );
+
+    const starG = new PIXI.Graphics();
+    drawDiamondStar(starG, 18, 24, 5.5, dark ? 0xF5D488 : 0xC87A19, 0.98);
+    const skTitle = makeText(
+      met ? `专属特权 · ${hero.skill.name}` : '专属特权 · 邂逅揭晓',
+      17,
+      dark ? 0xFFE4AA : 0x6E2735,
+      true,
+    );
+    skTitle.anchor.set(0, 0.5);
+    skTitle.position.set(32, 24);
+
+    const stLabel = bond >= MAX_BOND ? `Lv.${bond} 满级` : bond > 0 ? `Lv.${bond}` : '待解锁';
+    const stTxt = makeText(stLabel, 13, bond > 0 ? 0xFFFFFF : (dark ? 0xD2AEB8 : 0x7A686E), true);
+    stTxt.anchor.set(0.5);
+    const bw = Math.max(58, Math.round(stTxt.width + 18));
+    const stBg = new PIXI.Graphics()
+      .beginFill(bond >= MAX_BOND ? 0xD4881C : bond > 0 ? 0x2A9468 : (dark ? 0x4A1D2E : 0xEADAD4), 0.96)
+      .drawRoundedRect(rw - bw - 12, 12, bw, 24, 12)
+      .endFill();
+    stTxt.position.set(rw - bw / 2 - 12, 24);
+    if (skTitle.width > rw - bw - 48) skTitle.scale.set((rw - bw - 48) / skTitle.width);
+
+    const curVal = formatHeroSkillValue(hero.skill, Math.max(1, bond));
+    const maxVal = formatHeroSkillValue(hero.skill, MAX_BOND);
+    const valStr = bond > 0
+      ? (bond < MAX_BOND
+        ? `当前 ${curVal}  →  下级 ${formatHeroSkillValue(hero.skill, bond + 1)}`
+        : `当前 ${curVal}（满级巅峰）`)
+      : `初始 ${curVal}  ·  满级 ${maxVal}`;
+    const valTxt = makeText(valStr, 18, dark ? 0xFFD97D : COLORS.roseDeep, true);
+    valTxt.anchor.set(0, 0.5);
+    valTxt.position.set(14, 58);
+    if (valTxt.width > rw - 28) valTxt.scale.set((rw - 28) / valTxt.width);
+
+    const descTxt = makeText(hero.skill.desc, 15, dark ? 0xF0DDE2 : 0x5B4048, false);
+    descTxt.style.wordWrap = true;
+    descTxt.style.wordWrapWidth = rw - 28;
+    descTxt.style.breakWords = true;
+    descTxt.style.lineHeight = 22;
+    descTxt.position.set(14, 80);
+
+    perk.addChild(starG, skTitle, stBg, stTxt, valTxt, descTxt);
+    this._upperOverlay.addChild(perk);
+  }
+
+  /** 下半屏深皇室酒红丝绒典藏柜 + 全游统一 2D 纤细香槟双金线 & 居中 ✦ 星芒 */
+  private _buildCabinetBackdrop(cabinetTop: number): void {
+    for (const c of this._cabinetBackdrop.removeChildren()) c.destroy({ children: true });
+    const W = Game.logicWidth;
+    const H = Game.logicHeight;
+    const cabH = H - cabinetTop + 36;
+
+    const shadow = new PIXI.Graphics()
+      .beginFill(0x0D0206, 0.34)
+      .drawRoundedRect(0, cabinetTop - 6, W, cabH, 30)
+      .endFill();
+    const mask = new PIXI.Graphics()
+      .beginFill(0xFFFFFF, 1)
+      .drawRoundedRect(0, cabinetTop, W, cabH, 28)
+      .endFill();
+    const fallback = new PIXI.Sprite(verticalGradientTexture(0x4D1629, 0x2B0B17, 0x17050C, 96));
+    fallback.position.set(0, cabinetTop);
+    fallback.width = W;
+    fallback.height = cabH;
+    fallback.mask = mask;
+
+    const velSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    velSp.mask = mask;
+    const applyVel = (): void => {
+      if (velSp.destroyed) return;
+      const tex = gameTexture(HERO_UI_ASSETS.cabinetBg);
+      if (!isTextureReady(tex)) return;
+      velSp.texture = tex;
+      velSp.position.set(0, cabinetTop);
+      velSp.width = W;
+      velSp.height = cabH;
+    };
+    applyVel();
+    whenTextureReady(HERO_UI_ASSETS.cabinetBg, applyVel);
+
+    // 全游统一纤细香槟双金线 + 居中 ✦ 星芒
+    const trim = new PIXI.Graphics();
+    trim.lineStyle(2.2, 0xDFB870, 0.96).drawRoundedRect(1, cabinetTop + 1, W - 2, cabH, 28);
+    trim.lineStyle(1.0, 0xF7DFAA, 0.38).drawRoundedRect(9, cabinetTop + 9, W - 18, cabH - 12, 22);
+    const starY = cabinetTop + 9;
+    drawDiamondStar(trim, W / 2, starY, 6.5, 0xF5D488, 0.96);
+    drawDiamondStar(trim, W / 2 - 20, starY, 3.6, 0xDFB870, 0.82);
+    drawDiamondStar(trim, W / 2 + 20, starY, 3.6, 0xDFB870, 0.82);
+
+    this._cabinetBackdrop.addChild(shadow, mask, fallback, velSp, trim);
+  }
+
+  /** 下半酒红丝绒柜内容：双切页胶囊 + 全幅韩漫 CG 剧情海报矩阵 + v16 立体送花大钮 */
+  private _buildCabinetContent(hero: HeroDef, met: boolean, cabinetTop: number, bottom: number): void {
+    for (const c of this._cabinetContent.removeChildren()) c.destroy({ children: true });
+    this._stamps = [];
+    this._investWrap = null;
+    this._investEnabled = false;
+
+    const W = Game.logicWidth;
+    const save = GameState.save;
+    const padX = 24;
+    const fullW = W - padX * 2;
+
+    // 1. 柜顶双切页胶囊（她看见的 / 她看不见的） + 右侧典藏进度 / 暗面箴言
+    const tabY = cabinetTop + 22;
+    const tabH = 38;
+    const tabW = 136;
+    const hiddenNews = met && (
+      hero.hiddenVideos.some((v) => isVideoUnlocked(save, v) && !save.watched.includes(v))
+      || (!!hero.endingVideo && isVideoAdPending(save, hero.extraVideo))
+    );
+    const tabs: [HeroTab, string, boolean][] = [
+      ['seen', '她看见的', false],
+      ['hidden', '她看不见的', hiddenNews],
+    ];
+    tabs.forEach(([id, label, news], i) => {
+      const on = this._tab === id;
+      const t = new PIXI.Container();
+      t.position.set(padX + i * (tabW + 10), tabY);
+      t.addChild(
+        new PIXI.Graphics()
+          .lineStyle(on ? 1.8 : 1.2, on ? 0xFFE6A8 : 0xDFB870, on ? 0.98 : 0.45)
+          .beginFill(on ? (id === 'hidden' ? 0x8F2843 : 0xD95950) : 0x2F0D1B, on ? 0.98 : 0.82)
+          .drawRoundedRect(0, 0, tabW, tabH, tabH / 2)
+          .endFill(),
+      );
+      const lbl = makeText(label, 17, on ? 0xFFFFFF : 0xDFC4CB, true);
+      lbl.anchor.set(0.5);
+      lbl.position.set(tabW / 2, tabH / 2);
+      t.addChild(lbl);
+      if (news && !on) {
+        t.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.6, 0xFFFFFF, 1)
+            .beginFill(0xFF424E, 1)
+            .drawCircle(tabW - 10, 7, 5.5)
+            .endFill(),
+        );
+      }
+      t.hitArea = new PIXI.Rectangle(-2, -4, tabW + 4, tabH + 8);
+      t.eventMode = 'static';
+      t.cursor = 'pointer';
+      t.on('pointertap', () => {
+        if (this._tab === id) return;
+        if (id === 'hidden' && effectiveBond(save, hero.id) <= 0) {
+          AudioManager.play('ui_deny');
+          ToastManager.show(`${metCondition(hero)}，即可解锁「她看不见的」暗面档案`);
+          return;
+        }
+        AudioManager.play('ui_click');
+        this._tab = id;
+        this.setDarkTheme(id === 'hidden');
+        this.rebuild();
+      });
+      this._cabinetContent.addChild(t);
+    });
+
+    // 2. 构建剧情列表数据 & 右上角进度/暗面副标
+    const seenItems: { vid: string; epTag: string; title: string; hint: string; gold?: boolean; isExtra?: boolean }[] =
+      hero.bondVideos.map((vid, idx) => ({
+        vid,
+        epTag: `EP.0${idx + 1}`,
+        title: bondTitle(hero, idx),
+        hint: bondVideoCondition(hero, idx),
+      }));
+    if (hero.endingVideo) {
+      seenItems.push({
+        vid: hero.endingVideo,
+        epTag: 'FINALE',
+        title: '专属结局',
+        hint: endingCondition(),
+        gold: true,
+      });
+    } else {
+      seenItems.push({
+        vid: hero.extraVideo,
+        epTag: 'SPECIAL',
+        title: hero.extraTitle,
+        hint: extraCondition(hero),
+        gold: true,
+        isExtra: true,
+      });
+    }
+
+    const rightCapStr = this._tab === 'seen'
+      ? `✦ 心动典藏 ${seenItems.filter((it) => isVideoUnlocked(save, it.vid)).length}/${seenItems.length}`
+      : `— ${hero.darkSide} —`;
+    const rightCap = makeText(rightCapStr, 17, 0xF6D996, true);
+    rightCap.anchor.set(1, 0.5);
+    rightCap.position.set(W - padX, tabY + tabH / 2);
+    const maxCapW = W - padX * 2 - (tabW * 2 + 24);
+    if (rightCap.width > maxCapW) rightCap.scale.set(maxCapW / rightCap.width);
+    this._cabinetContent.addChild(rightCap);
+
+    // 3. CG 典藏海报网格区域（预留底部送花按钮 + 9 男主轮播坞空间）
+    const dockH = 74;
+    const ctaH = 62;
+    const gridTop = tabY + tabH + 14;
+    const gridBottom = bottom - dockH - ctaH - 22;
+    const gridH = Math.max(296, gridBottom - gridTop);
+
+    if (this._tab === 'seen') {
+      const gapX = 12;
+      const gapY = 12;
+      const cw = Math.floor((fullW - gapX * 2) / 3);
+      const ch = Math.min(182, Math.floor((gridH - gapY) / 2));
+      const rowW = cw * 3 + gapX * 2;
+      const startX = Math.round((W - rowW) / 2);
+      const startY = gridTop + Math.round((gridH - (ch * 2 + gapY)) / 2);
+
+      seenItems.forEach((it, idx) => {
+        const col = idx % 3;
+        const row = Math.floor(idx / 3);
+        const card = this._buildCgPosterCard({
+          heroId: hero.id,
+          vid: it.vid,
+          fallbackIdx: idx,
+          epTag: it.epTag,
+          title: it.title,
+          lockedHint: it.hint,
+          width: cw,
+          height: ch,
+          gold: !!it.gold,
+          isExtra: !!it.isExtra,
+          vertical: false,
+        });
+        card.position.set(startX + col * (cw + gapX) + cw / 2, startY + row * (ch + gapY) + ch / 2);
+        this._stamps.push(card);
+        this._cabinetContent.addChild(card);
+      });
+    } else {
+      // 「她看不见的」暗面档案：2~3 张 9:16 竖幅电影级韩漫 CG 海报并列陈列！
+      const darkItems: { vid: string; tag: string; title: string; hint: string; isExtra: boolean }[] =
+        hero.hiddenVideos.map((vid, idx) => ({
+          vid,
+          tag: idx === 0 ? '暗面 · I' : '暗面 · II',
+          title: hero.hiddenTitles[idx],
+          hint: hiddenVideoCondition(hero, idx),
+          isExtra: false,
+        }));
+      if (hero.endingVideo) {
+        darkItems.push({
+          vid: hero.extraVideo,
+          tag: '私藏番外',
+          title: hero.extraTitle,
+          hint: extraCondition(hero),
+          isExtra: true,
+        });
+      }
+      const count = darkItems.length;
+      const gap = count === 3 ? 14 : 24;
+      const cw = count === 3 ? Math.floor((fullW - gap * 2) / 3) : 264;
+      const ch = Math.min(360, gridH - 8);
+      const totalW = cw * count + gap * (count - 1);
+      const startX = Math.round((W - totalW) / 2);
+      const startY = gridTop + Math.round((gridH - ch) / 2);
+
+      darkItems.forEach((it, idx) => {
+        const card = this._buildCgPosterCard({
+          heroId: hero.id,
+          vid: it.vid,
+          fallbackIdx: idx,
+          epTag: it.tag,
+          title: it.title,
+          lockedHint: it.hint,
+          width: cw,
+          height: ch,
+          gold: it.isExtra,
+          isExtra: it.isExtra,
+          vertical: true,
+        });
+        card.position.set(startX + idx * (cw + gap) + cw / 2, startY + ch / 2);
+        this._cabinetContent.addChild(card);
+      });
+    }
+
+    // 4. 送花升羁绊主操作条（紧位于 9 男主轮播坞正上方）
+    const ctaCenterY = bottom - dockH - ctaH / 2 - 12;
+    this._layoutInvest(hero, met, ctaCenterY, fullW, ctaH);
+  }
+
+  /** 构建全幅韩漫 CG 剧情海报卡（已解锁直出实景 CG + 柔酒红暗角 + 20px 剧名；未解锁高雅酒红绒锁态零剧透） */
+  private _buildCgPosterCard(opts: {
+    heroId: HeroId;
+    vid: string;
+    fallbackIdx: number;
+    epTag: string;
+    title: string;
+    lockedHint: string;
+    width: number;
+    height: number;
+    gold: boolean;
+    isExtra: boolean;
+    vertical: boolean;
+  }): PIXI.Container {
+    const save = GameState.save;
+    const { width: cw, height: ch, vid, epTag, title, lockedHint, gold, isExtra, vertical } = opts;
+    const open = isVideoUnlocked(save, vid);
+    const pendingAd = isExtra && isVideoAdPending(save, vid);
+    const seen = save.watched.includes(vid);
+    const playable = open || pendingAd;
+    const fresh = (open && !seen) || pendingAd;
+
+    const card = new PIXI.Container();
+    const ox = -cw / 2;
+    const oy = -ch / 2;
+
+    // 轻柔投影
+    card.addChild(
+      new PIXI.Graphics()
+        .beginFill(0x0B0205, playable ? 0.42 : 0.28)
+        .drawRoundedRect(ox + 1, oy + 5, cw - 2, ch, 16)
+        .endFill(),
+    );
+
+    if (playable) {
+      // 全幅韩漫 CG 封面图 + 顶部对齐聚焦人物脸部 + 底部平滑酒红暗角
+      const mask = new PIXI.Graphics().beginFill(0xFFFFFF, 1).drawRoundedRect(ox, oy, cw, ch, 16).endFill();
+      const base = new PIXI.Graphics().beginFill(0x361120, 1).drawRoundedRect(ox, oy, cw, ch, 16).endFill();
+      const sp = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      sp.mask = mask;
+      const thumbPath = heroVideoThumbPath(opts.heroId, vid, opts.fallbackIdx);
+      const fitThumb = (): void => {
+        if (sp.destroyed) return;
+        const tex = gameTexture(thumbPath);
+        if (!isTextureReady(tex)) return;
+        sp.texture = tex;
+        const fit = fitCover(tex.width, tex.height, cw, ch);
+        // 人物 CG 人脸偏上部，向上对齐保证两位主角眉眼完整入画！
+        applyFit(sp, { ...fit, x: ox + fit.x, y: oy + Math.min(0, fit.y * (vertical ? 0.24 : 0.36)) });
+      };
+      if (isTextureReady(gameTexture(thumbPath))) fitThumb();
+      else whenTextureReady(thumbPath, fitThumb);
+
+      const scrim = new PIXI.Sprite(getWinePhotoScrim());
+      scrim.width = cw;
+      scrim.height = Math.round(ch * (vertical ? 0.48 : 0.64));
+      scrim.position.set(ox, oy + ch - scrim.height);
+      scrim.mask = mask;
+
+      const rimCol = fresh ? 0xFFB090 : gold ? 0xF5D27A : 0xDFB870;
+      const rim = new PIXI.Graphics()
+        .lineStyle(fresh ? 2.4 : 1.6, rimCol, 0.96)
+        .drawRoundedRect(ox, oy, cw, ch, 16);
+      card.addChild(base, mask, sp, scrim, rim);
+
+      // 左上集数微章
+      const epTxt = makeText(epTag, 12, 0xFFE8B0, true);
+      const epW = Math.max(54, Math.round(epTxt.width + 16));
+      const epBg = new PIXI.Graphics()
+        .lineStyle(1, 0xDFB870, 0.72)
+        .beginFill(0x1E0812, 0.80)
+        .drawRoundedRect(ox + 8, oy + 8, epW, 22, 11)
+        .endFill();
+      epTxt.anchor.set(0.5);
+      epTxt.position.set(ox + 8 + epW / 2, oy + 19);
+      card.addChild(epBg, epTxt);
+
+      // 右上红点（未看）或金勾（已看）
+      if (fresh) {
+        card.addChild(
+          new PIXI.Graphics()
+            .lineStyle(1.6, 0xFFFFFF, 1)
+            .beginFill(0xFF3E4D, 1)
+            .drawCircle(ox + cw - 15, oy + 16, 6)
+            .endFill(),
+        );
+      } else {
+        const chkBg = new PIXI.Graphics()
+          .lineStyle(1.2, 0xF5D488, 0.85)
+          .beginFill(0x2B0C18, 0.82)
+          .drawCircle(ox + cw - 17, oy + 18, 11)
+          .endFill();
+        const chk = makeText('✓', 13, 0xF5D488, true);
+        chk.anchor.set(0.5);
+        chk.position.set(ox + cw - 17, oy + 18);
+        card.addChild(chkBg, chk);
+      }
+
+      // 底部高对比象牙剧名 + 轻盈播放引导
+      const tNode = makeText(title, vertical ? 22 : 20, 0xFFFDF8, true);
+      tNode.style.dropShadow = true;
+      tNode.style.dropShadowColor = 0x16040B;
+      tNode.style.dropShadowBlur = 4;
+      tNode.style.dropShadowDistance = 1.5;
+      tNode.anchor.set(0.5, 1);
+      tNode.position.set(0, oy + ch - (vertical ? 36 : 30));
+      if (tNode.width > cw - 20) tNode.scale.set((cw - 20) / tNode.width);
+
+      const actStr = pendingAd ? '▶ 免单解锁' : fresh ? '▶ 点击欣赏' : '✦ 点击重温';
+      const actNode = makeText(actStr, 13, fresh ? 0xFFB8A6 : 0xF4D590, true);
+      actNode.anchor.set(0.5, 1);
+      actNode.position.set(0, oy + ch - 10);
+      card.addChild(tNode, actNode);
+    } else {
+      // 未解锁：深酒红丝绒磨砂卡面 + 细金内框 + 鎏金锁章（零未来剧情 CG 剧透！）
+      const lockBg = new PIXI.Graphics()
+        .lineStyle(1.4, 0xDFB870, 0.42)
+        .beginFill(0x2A0D19, 0.90)
+        .drawRoundedRect(ox, oy, cw, ch, 16)
+        .endFill()
+        .lineStyle(0.9, 0xF5D488, 0.18)
+        .drawRoundedRect(ox + 6, oy + 6, cw - 12, ch - 12, 12);
+      drawDiamondStar(lockBg, ox + cw - 16, oy + 16, 4, 0xDFB870, 0.52);
+      card.addChild(lockBg);
+
+      const epTxt = makeText(epTag, 12, 0xB98D9B, true);
+      epTxt.position.set(ox + 12, oy + 10);
+      card.addChild(epTxt);
+
+      const lockIco = makeStickerSprite(ICONS.lock, vertical ? 44 : 34, vertical ? 44 : 34, true);
+      lockIco.position.set(0, oy + Math.round(ch * (vertical ? 0.38 : 0.36)));
+
+      const tNode = makeText(title, vertical ? 21 : 19, 0xF0DCE2, true);
+      tNode.anchor.set(0.5);
+      tNode.position.set(0, oy + Math.round(ch * (vertical ? 0.58 : 0.62)));
+      if (tNode.width > cw - 22) tNode.scale.set((cw - 22) / tNode.width);
+
+      const hintNode = makeText(shortUnlockTag(lockedHint), vertical ? 15 : 14, 0xDFB870, true);
+      hintNode.anchor.set(0.5);
+      hintNode.position.set(0, oy + Math.round(ch * (vertical ? 0.72 : 0.83)));
+      if (hintNode.width > cw - 20) hintNode.scale.set((cw - 20) / hintNode.width);
+
+      card.addChild(lockIco, tNode, hintNode);
+    }
+
+    card.hitArea = new PIXI.Rectangle(ox, oy, cw, ch);
+    card.eventMode = 'static';
+    card.cursor = 'pointer';
+    card.on('pointerdown', () => {
+      TweenManager.cancelTarget(card.scale);
+      card.scale.set(0.96);
+    });
+    const up = (): void => {
+      TweenManager.to({ target: card.scale, props: { x: 1, y: 1 }, duration: 0.14, ease: Ease.easeOutBack });
+    };
+    card.on('pointerup', up);
+    card.on('pointerupoutside', up);
+    card.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
+      e.stopPropagation();
+      if (!playable) {
+        AudioManager.play('ui_deny');
+        ToastManager.show(lockedHint);
+        return;
+      }
+      AudioManager.play('ui_click');
+      void playStory(vid).then(() => this.rebuild());
+    });
+    return card;
+  }
+
+  /** 送花升羁绊主操作栏（v16 立体珊瑚金大钮 或 深酒红香槟金状态铭牌） */
+  private _layoutInvest(hero: HeroDef, met: boolean, centerY: number, fullW: number, btnH: number): void {
+    const W = Game.logicWidth;
+    const save = GameState.save;
+    const bond = effectiveBond(save, hero.id);
+    const block = met ? bondBlockReason(save, hero.id) : metCondition(hero);
+    const bw = Math.min(584, fullW);
+
+    if (hero.shop && !block) {
+      const rosesNeed = bondRoseCost(hero.id, bond);
+      const cashFallback = bondUpgradeCost(hero.id, bond);
+      const next = BOND_LEVELS[bond];
+      const hasRoses = save.roses >= rosesNeed;
+      const enabled = canAffordBond(save, hero.id);
+      this._investEnabled = enabled;
+
+      const wrap = new PIXI.Container();
+      wrap.position.set(W / 2, centerY);
+
+      const skinPath = !enabled
+        ? UI_SLICES.btnMdDisabled
+        : hasRoses
+          ? UI_SLICES.v16BtnCtaAmber
+          : UI_SLICES.v16BtnCtaGold;
+      const spec = !enabled
+        ? { path: skinPath, pad2x: 16, left2x: 102, top2x: 70, right2x: 102, bottom2x: 70 }
+        : { path: skinPath, pad2x: 8, left2x: 92, top2x: 42, right2x: 92, bottom2x: 42 };
+      wrap.addChild(createNineSlice2x(spec, bw, btnH, true));
+
+      const roseIco = makeStickerSprite(ICONS.currencyRose, 34, 34, true);
+      const mainStr = hasRoses
+        ? `送出 ${rosesNeed} 朵心动玫瑰 · 升至「${next.stage}」`
+        : `玫瑰 ${save.roses}/${rosesNeed}（或 ¥${formatMoney(cashFallback)} 升至${next.stage}）`;
+      const lbl = enabled
+        ? makeDisplayText(mainStr, 21, 0xFFFFFF, hasRoses ? 0x7E2228 : 0x7A480B, 3.2)
+        : makeText(mainStr, 19, 0x7A6F68, true);
+      lbl.anchor.set(0, 0.5);
+      const maxLblW = bw - 82;
+      if (lbl.width > maxLblW) lbl.scale.set(maxLblW / lbl.width);
+      const totalSpan = 36 + 8 + lbl.width;
+      roseIco.position.set(-totalSpan / 2 + 18, -1);
+      lbl.position.set(-totalSpan / 2 + 44, -1);
+      wrap.addChild(roseIco, lbl);
+
+      wrap.hitArea = new PIXI.Rectangle(-bw / 2, -btnH / 2, bw, btnH);
+      wrap.eventMode = 'static';
+      wrap.cursor = enabled ? 'pointer' : 'default';
+      wrap.on('pointerdown', () => {
+        if (!enabled) return;
+        TweenManager.cancelTarget(wrap.scale);
+        wrap.scale.set(0.96);
+      });
+      const up = (): void => {
+        TweenManager.to({ target: wrap.scale, props: { x: 1, y: 1 }, duration: 0.14, ease: Ease.easeOutBack });
+      };
+      wrap.on('pointerup', up);
+      wrap.on('pointerupoutside', up);
+      wrap.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
+        e.stopPropagation();
+        if (!enabled) {
+          AudioManager.play('ui_deny');
+          ToastManager.show('玫瑰与现金还不够，完成任务、微聊或外勤可获取玫瑰！');
+          return;
+        }
+        this._invest(hero);
+      });
+
+      this._investWrap = wrap;
+      this._cabinetContent.addChild(wrap);
+      return;
+    }
+
+    const isMaxed = bond >= MAX_BOND;
+    const statusH = 52;
+    const pill = new PIXI.Graphics()
+      .lineStyle(1.4, isMaxed ? 0xF5D488 : 0xDFB870, isMaxed ? 0.92 : 0.55)
+      .beginFill(isMaxed ? 0x4E1B2B : 0x290C17, 0.88)
+      .drawRoundedRect((W - bw) / 2, centerY - statusH / 2, bw, statusH, statusH / 2)
+      .endFill();
+    drawDiamondStar(pill, (W - bw) / 2 + 24, centerY, 5, 0xF5D488, 0.92);
+    drawDiamondStar(pill, (W + bw) / 2 - 24, centerY, 5, 0xF5D488, 0.92);
+
+    const statusStr = isMaxed ? '✦ 心动羁绊已满级 · 专属特权全开' : `✦ ${block ?? '随主线剧情推进'}`;
+    const txt = makeText(statusStr, 19, isMaxed ? 0xFFE5A3 : 0xEED7DD, true);
+    txt.anchor.set(0.5);
+    txt.position.set(W / 2, centerY);
+    if (txt.width > bw - 72) txt.scale.set((bw - 72) / txt.width);
+    this._cabinetContent.addChild(pill, txt);
+  }
+
+  /** 底部无缝融入酒红丝绒柜的 9 男主肖像轮播坞（未结识全程高级灰剪影 + 问号、零红点） */
   private _layoutAvatars(bottom: number): void {
     for (const c of this._avatars.removeChildren()) c.destroy({ children: true });
     this._dots.clear();
     const W = Game.logicWidth;
     const save = GameState.save;
     const n = HEROES.length;
-    const barW = W - 28;
-    const barH = STRIP_H - 12;
-    const barY = bottom - STRIP_H + 8;
+    const dockH = 74;
+    const dockY = bottom - dockH;
 
-    if (this.isDarkTheme) {
-      const barBg = new PIXI.Graphics();
-      drawNoirCard(barBg, 14, barY, barW, barH, 32, 0.92);
-      this._avatars.addChild(barBg);
-    } else {
-      const plaque = makeCouturePlaque(barW, barH, false, false);
-      plaque.position.set(14, barY);
-      this._avatars.addChild(plaque);
-    }
+    // 底部深酒红玻璃底带 + 细香槟金顶缘线
+    const dockBg = new PIXI.Graphics()
+      .beginFill(0x13040A, 0.68)
+      .drawRect(0, dockY, W, dockH + 40)
+      .endFill()
+      .lineStyle(1.2, 0xDFB870, 0.45)
+      .moveTo(20, dockY)
+      .lineTo(W - 20, dockY);
+    this._avatars.addChild(dockBg);
 
-    const gap = Math.floor((barW - 36 - n * AVATAR) / Math.max(1, n - 1));
+    const gap = Math.floor((W - 36 - n * AVATAR) / Math.max(1, n - 1));
     const total = n * AVATAR + (n - 1) * gap;
     let x = (W - total) / 2 + AVATAR / 2;
-    const y = barY + barH / 2;
+    const y = dockY + dockH / 2 + 2;
     const current = HEROES.findIndex((h) => h.id === this._id);
 
     HEROES.forEach((hero, i) => {
@@ -248,29 +1074,29 @@ export class HeroPage extends Page {
       slot.position.set(x, y);
 
       if (selected) {
-        const halo = makeStickerSprite(UI_SLICES.navActiveHalo, AVATAR + 24, AVATAR + 24, true);
+        const halo = makeStickerSprite(UI_SLICES.navActiveHalo, AVATAR + 22, AVATAR + 22, true);
         slot.addChild(halo);
       }
 
       const r = AVATAR / 2;
       const ring = new PIXI.Graphics();
       ring.lineStyle(
-        selected ? 3.4 : 2,
-        selected ? COLORS.rose : hMet ? COLORS.borderGold : 0xB8BECA,
+        selected ? 3.2 : 1.8,
+        selected ? 0xFFE09E : hMet ? 0xDFB870 : 0x7A5764,
         selected ? 1 : 0.85,
       );
-      ring.beginFill(hMet ? COLORS.cardWarm : (this.isDarkTheme ? 0x261F31 : 0xE2E6EE)).drawCircle(0, 0, r).endFill();
+      ring.beginFill(hMet ? 0x2C0E1B : 0x321824).drawCircle(0, 0, r).endFill();
 
       const face = new PIXI.Sprite();
-      const mask = new PIXI.Graphics().beginFill(0xffffff).drawCircle(0, 0, r - 2.5).endFill();
+      const mask = new PIXI.Graphics().beginFill(0xffffff).drawCircle(0, 0, r - 2.2).endFill();
       face.mask = mask;
 
       if (hMet) {
         face.anchor.set(0.5);
-        showFigure(face, heroPortraitPath(hero.id), AVATAR - 5, AVATAR - 5);
+        showFigure(face, heroPortraitPath(hero.id), AVATAR - 4, AVATAR - 4);
         slot.addChild(ring, face, mask);
       } else {
-        // 未结识男主：用透明立绘上半身裁剪 + 灰色纯剪影 + 优雅问号，彻底杜绝提前曝光五官形象！
+        // 未结识男主：透明立绘上半身裁剪 + 真剪影 + 优雅香槟问号
         const figPath = heroFigurePath(hero.id);
         const fitSil = (): void => {
           if (face.destroyed) return;
@@ -282,14 +1108,14 @@ export class HeroPage extends Page {
           face.anchor.set(0.5, 0);
           face.position.set(0, -r + 4);
         };
-        applySilhouette(face, this.isDarkTheme ? 'dark' : 'cool');
+        applySilhouette(face, 'cool');
         if (isTextureReady(gameTexture(figPath))) fitSil();
         else whenTextureReady(figPath, fitSil);
 
-        const q = makeText('?', 23, this.isDarkTheme ? 0xE8D2A6 : 0xFFFDF8, true);
+        const q = makeText('?', 22, 0xF4DCAC, true);
         q.style.dropShadow = true;
-        q.style.dropShadowColor = 0x2F3747;
-        q.style.dropShadowAlpha = 0.65;
+        q.style.dropShadowColor = 0x1A060E;
+        q.style.dropShadowAlpha = 0.72;
         q.style.dropShadowBlur = 2;
         q.style.dropShadowDistance = 1;
         q.anchor.set(0.5);
@@ -297,12 +1123,12 @@ export class HeroPage extends Page {
         slot.addChild(ring, face, mask, q);
       }
 
-      if (selected) slot.scale.set(1.07);
+      if (selected) slot.scale.set(1.08);
 
       const dot = new PIXI.Graphics()
-        .lineStyle(2, 0xFFFFFF, 1)
-        .beginFill(0xF0554D, 1)
-        .drawCircle(0, 0, 6.5)
+        .lineStyle(1.8, 0xFFFFFF, 1)
+        .beginFill(0xFF3E4D, 1)
+        .drawCircle(0, 0, 6)
         .endFill();
       dot.position.set(r - 4, -r + 5);
       dot.visible = hMet && heroHasNews(hero);
@@ -323,526 +1149,15 @@ export class HeroPage extends Page {
     });
   }
 
-  private _layoutInfo(hero: HeroDef, met: boolean, top: number, bottom: number): void {
-    for (const c of this._info.removeChildren()) c.destroy({ children: true });
-    this._stamps.length = 0;
-    this._investBtn = null;
-
-    const save = GameState.save;
-    const dark = this.isDarkTheme;
-    const bond = effectiveBond(save, hero.id);
-    const x0 = FIG_COL + 6;
-    const w = Game.logicWidth - PAGE_PAD + 4 - x0;
-
-    const investReserve = 90;
-    const dossierH = Math.max(520, bottom - top - investReserve);
-    if (dark) {
-      const darkPanel = new PIXI.Graphics();
-      drawNoirCard(darkPanel, x0, top, w, dossierH, 26, 0.9);
-      this._info.addChild(darkPanel);
-    } else {
-      const plaque = makeCouturePlaque(w, dossierH, false, false);
-      plaque.position.set(x0, top);
-      this._info.addChild(plaque);
-    }
-
-    const padX = 18;
-    const ix = x0 + padX;
-    const iw = w - padX * 2;
-    let y = top + 16;
-
-    // 1. 姓名 + 贴纸微聊胶囊（未结识时以「？？？」保持神秘感）
-    const name = makeText(met ? hero.name : '？？？', 40, dark ? COLORS.champagne : COLORS.ink, true);
-    name.style.letterSpacing = 4;
-    name.position.set(ix, y - 2);
-    this._info.addChild(name);
-
-    if (met && hero.shop && this._onOpenChat) {
-      const chatWrap = new PIXI.Container();
-      const chatBtn = new Button({
-        width: 110,
-        height: 40,
-        variant: dark ? 'noir' : 'cream',
-        fontSize: 18,
-        label: '   微聊',
-        onTap: () => {
-          this.close(true);
-          this._onOpenChat?.(hero.id);
-        },
-      });
-      const phoneIco = makeStickerSprite(ICONS.phone, 28, 28, true);
-      phoneIco.position.set(-28, 0);
-      chatWrap.addChild(chatBtn, phoneIco);
-      chatWrap.position.set(ix + iw - 55, y + 22);
-      this._info.addChild(chatWrap);
-    }
-    y += 50;
-
-    // 2. 身份头衔（未结识时隐藏具体人设头衔，展示邂逅指引）
-    const where = hero.shop ? shopById(hero.shop).name : '主线宿命';
-    const sub = makeText(
-      met ? `${hero.title}  ·  ${where}` : `神秘合伙人  ·  ${metCondition(hero)}`,
-      18,
-      dark ? COLORS.textOnGlassSoft : COLORS.inkSoft,
-      true,
-    );
-    sub.position.set(ix, y);
-    if (sub.width > iw) sub.scale.set(iw / sub.width);
-    this._info.addChild(sub);
-    y += 30;
-
-    // 3. 心动红心 + 当前关系与门店倍率
-    const hearts = drawHearts(new PIXI.Graphics(), bond, MAX_BOND, 12.5, 7.5, dark);
-    hearts.position.set(ix + 12, y + 13);
-    this._info.addChild(hearts);
-
-    const stageName = bond > 0
-      ? `${BOND_LEVELS[bond - 1].stage}${hero.shop ? ` · ×${BOND_LEVELS[bond - 1].incomeMult}` : ''}`
-      : '尚未邂逅';
-    const stage = makeText(stageName, 18, dark ? COLORS.champagne : COLORS.roseDeep, true);
-    stage.anchor.set(0, 0.5);
-    stage.position.set(ix + hearts.width + 12, y + 13);
-    if (stage.width > iw - hearts.width - 12) stage.scale.set((iw - hearts.width - 12) / stage.width);
-    this._info.addChild(stage);
-    y += 34;
-
-    // 4. 重点人物属性 · 专属特权展示卡（直接呈现当前生效数值 + 下一级成长预览 + 完整机制说明，告别二级隐藏按钮！）
-    const perkH = 122;
-    const skillBox = new PIXI.Container();
-    skillBox.position.set(ix, y);
-    if (dark) {
-      const sb = new PIXI.Graphics()
-        .lineStyle(1.6, COLORS.champagne, 0.85)
-        .beginFill(0x361B2A, 0.92)
-        .drawRoundedRect(0, 0, iw, perkH, 18)
-        .endFill();
-      skillBox.addChild(sb);
-    } else {
-      const sb = new PIXI.Graphics()
-        .lineStyle(1.8, 0xE2BA78, 0.96)
-        .beginFill(0xFFF6E8, 0.98)
-        .drawRoundedRect(0, 0, iw, perkH, 18)
-        .endFill()
-        .beginFill(0xFCE7CC, 0.62)
-        .drawRoundedRect(2, 2, iw - 4, 38, 16)
-        .endFill();
-      skillBox.addChild(sb);
-    }
-
-    // 4a. 顶部标题行：星标 + 专属特权名 + 右侧生效等级状态签
-    const starG = new PIXI.Graphics();
-    drawDiamondStar(starG, 20, 21, 5.5, dark ? COLORS.champagne : 0xC87A19, 0.98);
-    const skillTitle = makeText(
-      met ? `专属特权 · ${hero.skill.name}` : '专属特权 · 邂逅揭晓',
-      18,
-      dark ? COLORS.champagne : 0x7A360F,
-      true,
-    );
-    skillTitle.anchor.set(0, 0.5);
-    skillTitle.position.set(34, 21);
-
-    const statusStr = bond >= MAX_BOND
-      ? `Lv.${bond} 满级`
-      : bond > 0
-        ? `Lv.${bond} 生效中`
-        : '邂逅解锁';
-    const statusTxt = makeText(statusStr, 13, bond > 0 ? 0xFFFFFF : (dark ? COLORS.textOnGlassSoft : COLORS.inkSoft), true);
-    statusTxt.anchor.set(0.5);
-    const badgeW = Math.max(76, statusTxt.width + 18);
-    const statusPill = new PIXI.Graphics()
-      .beginFill(bond > 0 ? (bond >= MAX_BOND ? 0xD4881C : COLORS.mint) : (dark ? 0x4A2B3B : 0xE8D8C3), 0.95)
-      .drawRoundedRect(iw - badgeW - 10, 8, badgeW, 25, 12.5)
-      .endFill();
-    statusTxt.position.set(iw - badgeW / 2 - 10, 20.5);
-    if (skillTitle.width > iw - badgeW - 52) skillTitle.scale.set((iw - badgeW - 52) / skillTitle.width);
-    skillBox.addChild(starG, skillTitle, statusPill, statusTxt);
-
-    // 4b. 核心生效数值高光行（玩家一眼看懂该男主的实际战力收益与升星成长）
-    const curVal = formatHeroSkillValue(hero.skill, Math.max(1, bond));
-    const maxVal = formatHeroSkillValue(hero.skill, MAX_BOND);
-    const statLineStr = bond > 0
-      ? (bond < MAX_BOND
-        ? `当前生效 ${curVal}   →   下级 ${formatHeroSkillValue(hero.skill, bond + 1)}`
-        : `当前生效 ${curVal}（已达满级巅峰）`)
-      : `初始 ${curVal}   ·   满级可达 ${maxVal}`;
-    const statLine = makeText(
-      statLineStr,
-      17,
-      bond > 0 ? (dark ? 0xFFD97D : COLORS.roseDeep) : (dark ? COLORS.champagne : COLORS.goldDeep),
-      true,
-    );
-    statLine.anchor.set(0, 0.5);
-    statLine.position.set(14, 56);
-    if (statLine.width > iw - 28) statLine.scale.set((iw - 28) / statLine.width);
-    skillBox.addChild(statLine);
-
-    // 4c. 完整特权机制说明（2 行自动换行，绝不截断、无需点击弹窗查看）
-    const descTxt = makeText(hero.skill.desc, 15, dark ? COLORS.textOnGlass : COLORS.inkSoft, false);
-    descTxt.style.wordWrap = true;
-    descTxt.style.wordWrapWidth = iw - 28;
-    descTxt.style.breakWords = true;
-    descTxt.style.lineHeight = 20;
-    descTxt.anchor.set(0, 0);
-    descTxt.position.set(14, 74);
-    skillBox.addChild(descTxt);
-
-    this._info.addChild(skillBox);
-    y += perkH + 12;
-
-    // 5. 丝缎切换双栏标签
-    this._layoutTabs(hero, ix, y, iw);
-    y += TAB_H + 14;
-
-    // 6. 记忆典藏卡片区（2×3 精致邮票矩阵 / 宽幅暗夜卷宗卡）
-    const gridBottom = top + dossierH - 16;
-    const availH = Math.max(240, gridBottom - y);
-
-    if (this._tab === 'seen') {
-      const gapX = 12;
-      const footerH = 42;
-      const gridAvailH = Math.max(240, availH - footerH);
-      const gapY = 14;
-      const cw = Math.floor((iw - gapX) / 2);
-      const ch = Math.min(168, Math.floor((gridAvailH - gapY * 2) / 3));
-
-      const items: { vid: string; epTag: string; title: string; hint: string; gold?: boolean; isExtra?: boolean }[] = hero.bondVideos.map((vid, idx) => ({
-        vid,
-        epTag: `EP.0${idx + 1}`,
-        title: bondTitle(hero, idx),
-        hint: bondVideoCondition(hero, idx),
-      }));
-
-      if (hero.endingVideo) {
-        items.push({
-          vid: hero.endingVideo,
-          epTag: 'FINALE',
-          title: '专属结局',
-          hint: endingCondition(),
-          gold: true,
-        });
-      } else {
-        items.push({
-          vid: hero.extraVideo,
-          epTag: 'SPECIAL',
-          title: hero.extraTitle,
-          hint: extraCondition(hero),
-          gold: true,
-          isExtra: true,
-        });
-      }
-
-      items.forEach((it, idx) => {
-        const col = idx % 2;
-        const row = Math.floor(idx / 2);
-        const stamp = this._buildMemoryStamp(it.vid, it.epTag, it.title, it.hint, cw, ch, !!it.gold, !!it.isExtra);
-        stamp.position.set(ix + col * (cw + gapX) + cw / 2, y + row * (ch + gapY) + ch / 2);
-        this._stamps.push(stamp);
-        this._info.addChild(stamp);
-      });
-
-      const unlockedCount = items.filter((it) => isVideoUnlocked(save, it.vid)).length;
-      const footY = y + ch * 3 + gapY * 2 + (gridBottom - (y + ch * 3 + gapY * 2)) / 2;
-      const footTxt = makeText(`✦ 心动典藏进度  ${unlockedCount}/${items.length}  ·  轻触卡片欣赏剧情`, 15, COLORS.inkSoft, true);
-      footTxt.anchor.set(0.5);
-      footTxt.position.set(ix + iw / 2, footY);
-      this._info.addChild(footTxt);
-    } else {
-      const darkQuote = makeText(`— ${hero.darkSide} —`, 17, COLORS.champagne, true);
-      darkQuote.anchor.set(0.5, 0);
-      darkQuote.position.set(ix + iw / 2, y - 4);
-      if (darkQuote.width > iw) darkQuote.scale.set(iw / darkQuote.width);
-      this._info.addChild(darkQuote);
-
-      let hy = y + 26;
-      const hiddenCount = hero.hiddenVideos.length + (hero.endingVideo ? 1 : 0);
-      const cardH = Math.min(104, Math.floor((gridBottom - hy - (hiddenCount - 1) * 12) / Math.max(2, hiddenCount)));
-
-      hero.hiddenVideos.forEach((vid, idx) => {
-        const card = this._buildDarkCard(vid, `暗面 · ${hero.hiddenTitles[idx]}`, hiddenVideoCondition(hero, idx), iw, cardH, false);
-        card.position.set(ix + iw / 2, hy + cardH / 2);
-        this._info.addChild(card);
-        hy += cardH + 12;
-      });
-      if (hero.endingVideo) {
-        const extra = this._buildDarkCard(hero.extraVideo, `私藏番外 · ${hero.extraTitle}`, extraCondition(hero), iw, cardH, true);
-        extra.position.set(ix + iw / 2, hy + cardH / 2);
-        this._info.addChild(extra);
-      }
-    }
-
-    this._layoutInvest(hero, met, x0, w, bottom);
-  }
-
-  private _layoutTabs(hero: HeroDef, ix: number, y: number, iw: number): void {
-    const save = GameState.save;
-    const hiddenNews = hero.hiddenVideos.some((v) => isVideoUnlocked(save, v) && !save.watched.includes(v))
-      || (!!hero.endingVideo && isVideoAdPending(save, hero.extraVideo));
-    const tabs: [HeroTab, string, boolean][] = [
-      ['seen', '她看见的', false],
-      ['hidden', '她看不见的', hiddenNews],
-    ];
-    const tw = Math.floor((iw - 10) / 2);
-    tabs.forEach(([id, label, news], i) => {
-      const active = this._tab === id;
-      const tab = new PIXI.Container();
-      tab.position.set(ix + i * (tw + 10), y);
-
-      if (this.isDarkTheme) {
-        const bg = new PIXI.Graphics();
-        if (active) {
-          bg.lineStyle(1.4, COLORS.champagne, 0.9).beginFill(COLORS.noirBorder, 0.95).drawRoundedRect(0, 0, tw, TAB_H, TAB_H / 2).endFill();
-        } else {
-          drawNoirCard(bg, 0, 0, tw, TAB_H, TAB_H / 2, 0.65);
-        }
-        tab.addChild(bg);
-      } else {
-        const spec = active
-          ? { path: UI_SLICES.btnSmCoral, pad2x: 24, left2x: 88, top2x: 68, right2x: 88, bottom2x: 68 }
-          : { path: UI_SLICES.btnMdCream, pad2x: 14, left2x: 102, top2x: 70, right2x: 102, bottom2x: 70 };
-        tab.addChild(createNineSlice2x(spec, tw, TAB_H, false));
-      }
-
-      const color = active ? 0xFFFFFF : (this.isDarkTheme ? COLORS.textOnGlassSoft : COLORS.inkSoft);
-      const text = makeText(label, 19, color, true);
-      if (active && !this.isDarkTheme) {
-        text.style.stroke = 0x8C322B;
-        text.style.strokeThickness = 3.4;
-        text.style.lineJoin = 'round';
-      }
-      text.anchor.set(0.5);
-      text.position.set(tw / 2, TAB_H / 2 - 0.5);
-      tab.addChild(text);
-
-      if (news && !active) {
-        tab.addChild(new PIXI.Graphics().lineStyle(2, 0xFFFFFF).beginFill(0xF0554D).drawCircle(tw - 14, 10, 6).endFill());
-      }
-      tab.eventMode = 'static';
-      tab.cursor = 'pointer';
-      tab.on('pointertap', () => {
-        if (this._tab === id) return;
-        if (id === 'hidden' && effectiveBond(save, hero.id) <= 0) {
-          AudioManager.play('ui_deny');
-          ToastManager.show(`${metCondition(hero)}，即可解锁「她看不见的」暗面档案`);
-          return;
-        }
-        AudioManager.play('ui_click');
-        this._tab = id;
-        this.setDarkTheme(id === 'hidden');
-        this.rebuild();
-      });
-      this._info.addChild(tab);
-    });
-  }
-
-  private _buildMemoryStamp(
-    vid: string,
-    epTag: string,
-    titleStr: string,
-    lockedHint: string,
-    cw: number,
-    ch: number,
-    gold: boolean,
-    isExtra: boolean,
-  ): PIXI.Container {
-    const save = GameState.save;
-    const open = isVideoUnlocked(save, vid);
-    const pendingAd = isExtra && isVideoAdPending(save, vid);
-    const seen = save.watched.includes(vid);
-    const fresh = (open && !seen) || pendingAd;
-
-    const mode = !open && !pendingAd
-      ? 'locked'
-      : gold
-        ? 'gold'
-        : fresh
-          ? 'fresh'
-          : 'open';
-
-    const card = new PIXI.Container();
-    card.addChild(makeMemoryStamp(cw, ch, mode, true));
-
-    const tagCol = mode === 'locked' ? COLORS.inkMuted : mode === 'fresh' ? COLORS.roseDeep : COLORS.goldDeep;
-    const epNode = makeText(epTag, 13, tagCol, true);
-    epNode.style.letterSpacing = 1;
-    epNode.anchor.set(0, 0.5);
-    epNode.position.set(-cw / 2 + 14, -ch / 2 + 17);
-    card.addChild(epNode);
-
-    if (fresh) {
-      const dot = new PIXI.Graphics().lineStyle(1.5, 0xFFFFFF).beginFill(0xF0554D).drawCircle(cw / 2 - 15, -ch / 2 + 17, 5.5).endFill();
-      card.addChild(dot);
-    } else if (open && seen) {
-      const chk = makeText('✓', 15, COLORS.goldDeep, true);
-      chk.anchor.set(1, 0.5);
-      chk.position.set(cw / 2 - 14, -ch / 2 + 17);
-      card.addChild(chk);
-    }
-
-    const titleNode = makeText(titleStr, 22, open || pendingAd ? COLORS.ink : COLORS.inkSoft, true);
-    titleNode.anchor.set(0.5);
-    titleNode.position.set(0, 4);
-    if (titleNode.width > cw - 24) titleNode.scale.set((cw - 24) / titleNode.width);
-    card.addChild(titleNode);
-
-    const botY = ch / 2 - 19;
-    if (!open && !pendingAd) {
-      const shortHint = shortUnlockTag(lockedHint);
-      const hintTxt = makeText(shortHint, 14, COLORS.inkMuted, true);
-      hintTxt.anchor.set(0.5);
-      const lockIco = makeStickerSprite(ICONS.lock, 22, 22, true);
-      const totalW = 22 + 4 + hintTxt.width;
-      lockIco.position.set(-totalW / 2 + 11, botY);
-      hintTxt.position.set(-totalW / 2 + 26 + hintTxt.width / 2, botY);
-      card.addChild(lockIco, hintTxt);
-    } else {
-      const statusStr = pendingAd ? '▶ 免单解锁' : fresh ? '▶ 点击欣赏' : '✦ 点击重温';
-      const statusCol = fresh ? COLORS.roseDeep : COLORS.goldDeep;
-      const statusTxt = makeText(statusStr, 15, statusCol, true);
-      statusTxt.anchor.set(0.5);
-      statusTxt.position.set(0, botY);
-      card.addChild(statusTxt);
-    }
-
-    this._makeTappable(card, cw, ch, () => {
-      if (!open && !pendingAd) {
-        AudioManager.play('ui_deny');
-        ToastManager.show(lockedHint);
-        return;
-      }
-      void playStory(vid).then(() => this.rebuild());
-    });
-    return card;
-  }
-
-  private _buildDarkCard(
-    vid: string,
-    titleStr: string,
-    lockedHint: string,
-    cw: number,
-    ch: number,
-    isExtra: boolean,
-  ): PIXI.Container {
-    const save = GameState.save;
-    const open = isVideoUnlocked(save, vid);
-    const pendingAd = isExtra && isVideoAdPending(save, vid);
-    const seen = save.watched.includes(vid);
-    const fresh = (open && !seen) || pendingAd;
-
-    const card = new PIXI.Container();
-    const bg = new PIXI.Graphics();
-    drawNoirCard(bg, -cw / 2, -ch / 2, cw, ch, 20, open || pendingAd ? 0.94 : 0.56);
-    card.addChild(bg);
-
-    const title = makeText(titleStr, 22, open || pendingAd ? COLORS.champagne : COLORS.textOnGlassSoft, true);
-    title.position.set(-cw / 2 + 22, -ch / 2 + 18);
-    if (title.width > cw - 92) title.scale.set((cw - 92) / title.width);
-    card.addChild(title);
-
-    const hintStr = !open && !pendingAd
-      ? lockedHint
-      : pendingAd
-        ? '▶ 免单解锁暗面番外'
-        : fresh
-          ? '▶ 秘密已揭晓 · 点击窥探'
-          : '✦ 已阅卷宗 · 点击重温';
-    const hint = makeText(hintStr, 16, fresh ? COLORS.rose : COLORS.textOnGlassSoft, fresh);
-    hint.position.set(-cw / 2 + 22, ch / 2 - 34);
-    if (hint.width > cw - 92) hint.scale.set((cw - 92) / hint.width);
-    card.addChild(hint);
-
-    if (!open && !pendingAd) {
-      const lock = makeStickerSprite(ICONS.lock, 34, 34, true);
-      lock.position.set(cw / 2 - 32, 0);
-      card.addChild(lock);
-    } else {
-      const badge = new PIXI.Graphics()
-        .lineStyle(1.6, COLORS.champagne, 0.85)
-        .beginFill(fresh ? COLORS.rose : 0x3D1C2B, 0.95)
-        .drawCircle(cw / 2 - 32, 0, 18)
-        .endFill();
-      const sym = makeText(fresh ? '▶' : '✓', 16, COLORS.champagne, true);
-      sym.anchor.set(0.5);
-      sym.position.set(cw / 2 - 31, 0);
-      card.addChild(badge, sym);
-    }
-
-    this._makeTappable(card, cw, ch, () => {
-      if (!open && !pendingAd) {
-        AudioManager.play('ui_deny');
-        ToastManager.show(lockedHint);
-        return;
-      }
-      void playStory(vid).then(() => this.rebuild());
-    });
-    return card;
-  }
-
-  private _layoutInvest(hero: HeroDef, met: boolean, x0: number, w: number, bottom: number): void {
-    const save = GameState.save;
-    const bond = effectiveBond(save, hero.id);
-    const block = met ? bondBlockReason(save, hero.id) : metCondition(hero);
-    const y = bottom - 42;
-
-    if (hero.shop && !block) {
-      const rosesNeed = bondRoseCost(hero.id, bond);
-      const cashFallback = bondUpgradeCost(hero.id, bond);
-      const next = BOND_LEVELS[bond];
-      const hasRoses = save.roses >= rosesNeed;
-      const costStr = hasRoses
-        ? `   送出 ${rosesNeed} 朵心动玫瑰`
-        : `   玫瑰 ${save.roses}/${rosesNeed}（或 ¥${formatMoney(cashFallback)}）`;
-
-      const wrap = new PIXI.Container();
-      const btn = new Button({
-        width: w,
-        height: 76,
-        variant: this.isDarkTheme ? 'noir' : 'rose',
-        fontSize: 22,
-        label: costStr,
-        sub: `升至「${next.stage}」 · 门店×${next.incomeMult}`,
-        onTap: () => this._invest(hero),
-      });
-      btn.setEnabled(canAffordBond(save, hero.id));
-      const roseIco = makeStickerSprite(ICONS.currencyRose, 36, 36, true);
-      roseIco.position.set(-w / 2 + 44, -10);
-      wrap.addChild(btn, roseIco);
-      wrap.position.set(x0 + w / 2, y);
-      this._info.addChild(wrap);
-      this._investBtn = btn;
-      return;
-    }
-
-    const isMaxed = bond >= MAX_BOND;
-    if (this.isDarkTheme) {
-      const pill = new PIXI.Graphics();
-      drawNoirCard(pill, x0, y - 32, w, 64, 32, 0.82);
-      this._info.addChild(pill);
-    } else {
-      const banner = makeRibbonBanner(w, 64, false);
-      banner.position.set(x0, y - 32);
-      this._info.addChild(banner);
-    }
-    const labelStr = isMaxed ? '✦ 心动羁绊已满级 · 专属特权全开' : (block ?? '');
-    const text = makeText(
-      labelStr,
-      20,
-      this.isDarkTheme ? COLORS.champagne : (isMaxed ? COLORS.goldDeep : COLORS.inkSoft),
-      true,
-    );
-    text.anchor.set(0.5);
-    text.position.set(x0 + w / 2, y);
-    if (text.width > w - 40) text.scale.set((w - 40) / text.width);
-    this._info.addChild(text);
-  }
-
   private _invest(hero: HeroDef): void {
     if (!GameState.investBond(hero.id)) {
-      ToastManager.show('玫瑰与现金暂不足，做主线任务或回复微聊可领玫瑰！');
+      ToastManager.show(bondBlockReason(GameState.save, hero.id) ?? '玫瑰与现金暂不足，做主线任务或回复微聊可领玫瑰！');
       return;
     }
     const bond = effectiveBond(GameState.save, hero.id);
     AudioManager.play('bond_up');
-    ToastManager.show(`✦ 与${hero.name}升至「${BOND_LEVELS[bond - 1].stage}」！新剧情已解锁`, 'success');
+    const stage = BOND_LEVELS[bond - 1]?.stage ?? `Lv.${bond}`;
+    ToastManager.show(`✦ 与${hero.name}升至「${stage}」！新剧情已解锁`, 'success');
     this._tab = 'seen';
     this.setDarkTheme(false);
     this.rebuild();
@@ -850,24 +1165,5 @@ export class HeroPage extends Page {
     if (!stamp) return;
     stamp.scale.set(1.08);
     TweenManager.to({ target: stamp.scale, props: { x: 1, y: 1 }, duration: 0.32, ease: Ease.easeOutBack });
-  }
-
-  private _makeTappable(target: PIXI.Container, cw: number, ch: number, onTap: () => void): void {
-    target.hitArea = new PIXI.Rectangle(-cw / 2, -ch / 2, cw, ch);
-    target.eventMode = 'static';
-    target.cursor = 'pointer';
-    target.on('pointerdown', () => {
-      TweenManager.cancelTarget(target.scale);
-      target.scale.set(0.95);
-    });
-    const release = (): void => {
-      TweenManager.to({ target: target.scale, props: { x: 1, y: 1 }, duration: 0.16, ease: Ease.easeOutBack });
-    };
-    target.on('pointerup', release);
-    target.on('pointerupoutside', release);
-    target.on('pointertap', () => {
-      AudioManager.play('ui_click');
-      onTap();
-    });
   }
 }

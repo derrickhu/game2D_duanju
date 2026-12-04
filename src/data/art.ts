@@ -191,6 +191,12 @@ export const STOCK_UI_ASSETS = {
   tabRumor: 'subpkg_images/scene_stock_tab_rumor.png',
 } as const;
 
+export const HERO_UI_ASSETS = {
+  salonBg: 'subpkg_images/scene_hero_salon_bg.jpg',
+  noirBg: 'subpkg_images/scene_hero_noir_bg.jpg',
+  cabinetBg: 'subpkg_images/scene_hero_cabinet_bg.jpg',
+} as const;
+
 /** v14 商业外勤委托专属场景插画映射 */
 export const DISPATCH_SCENE_IMAGES: Readonly<Record<string, string>> = {
   dp_osmanthus_pick: 'subpkg_images/v14_dp_orchard.jpg',
@@ -391,6 +397,14 @@ export function heroCardThumbPath(heroId: HeroId, index: number, hidden = false)
   const pool = HERO_THUMB_POOL[heroId];
   if (hidden) return pool[pool.length - 1];
   return pool[index % pool.length];
+}
+
+/** 精确匹配单集专属韩漫 CG 封面；若该集为纯视频集（如陆屿前 3 集）则优雅回落至该男主 CG 池 */
+export function heroVideoThumbPath(heroId: HeroId, vid: string, fallbackIdx = 0): string {
+  const pool = HERO_THUMB_POOL[heroId];
+  const exact = `subpkg_images/cg_${vid}.jpg`;
+  if (pool.includes(exact)) return exact;
+  return pool[fallbackIdx % pool.length];
 }
 
 const V13_AD_OUTFIT_SET = new Set<OutfitId>(['cheongsam', 'rose_dress', 'trench', 'crimson_gown']);
