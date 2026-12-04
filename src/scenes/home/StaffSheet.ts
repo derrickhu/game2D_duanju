@@ -14,7 +14,7 @@ import {
   staffFigurePath,
 } from '@/data/art';
 import { MAX_STAR, STAFF_BALANCE } from '@/data/balance';
-import { SPECIALTY_META, STAFF, type StaffDef, type StaffId } from '@/data/staff';
+import { SPECIALTY_META, STAFF, staffById, type StaffDef, type StaffId } from '@/data/staff';
 import { AREAS, SHOPS, shopById, type AreaId } from '@/data/world';
 import { assignedShopOfStaff, isStaffOnDispatch } from '@/sim/dispatchSim';
 import { EV } from '@/config/events';
@@ -125,7 +125,7 @@ export class StaffSheet extends PIXI.Container {
   }
 
   get isPopupOpen(): boolean {
-    return this._popup.isOpen;
+    return this._popup.isOpen || StaffPolaroidModal.isOpen;
   }
 
   open(): void {
@@ -745,9 +745,36 @@ export class StaffSheet extends PIXI.Container {
       ToastManager.show('现金还不够');
       return;
     }
-    this.rebuild();
-    if (r.hired) this._popup.show(id, 0);
-    else if (r.newStar) this._popup.show(id, r.newStar);
-    else AudioManager.play('upgrade');
+    const staff = staffById(id);
+    if (r.hired) {
+      this.rebuild();
+      this._popup.show(id, 0);
+      return;
+    }
+
+    const prevStar = staffStar(r.level - r.levelsAdded);
+    const curStar = staffStar(r.level);
+    // 仅在真正解锁新拍立得卡面（★3 日常 / ★5 私藏）时直接弹出对应新卡面；平常升级与 ★2/★4 升星不弹窗打断连点！
+    const unlockedSlot: 1 | 2 | null = prevStar < 5 && curStar >= 5
+      ? 2
+      : prevStar < 3 && curStar >= 3
+        ? 1
+        : null;
+
+    if (unlockedSlot !== null) {
+      const roseTip = r.rosesGained > 0 ? ` · 玫瑰+${r.rosesGained}` : '';
+      const cardName = unlockedSlot === 1 ? '日常拍立得' : '专属私藏';
+      ToastManager.show(`✦ ${staff.name}升至 ★${curStar}！解锁「${cardName}」新卡面${roseTip}`, 'success');
+      StaffPolaroidModal.show(id, unlockedSlot);
+      this.rebuild();
+    } else if (r.newStar > 0) {
+      this.rebuild();
+      AudioManager.play('level_up');
+      const roseTip = r.rosesGained > 0 ? ` · 玫瑰+${r.rosesGained}` : '';
+      ToastManager.show(`✦ ${staff.name}晋升 ★${curStar}！产出大幅提升${roseTip}`, 'success');
+    } else {
+      this.rebuild();
+      AudioManager.play('upgrade');
+    }
   }
 }

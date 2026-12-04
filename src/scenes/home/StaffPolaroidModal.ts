@@ -37,6 +37,10 @@ class StaffPolaroidModalClass extends PIXI.Container {
     OverlayManager.container.addChild(this);
   }
 
+  get isOpen(): boolean {
+    return this._isOpen;
+  }
+
   show(id: StaffId, slot: 1 | 2): void {
     this._isOpen = true;
     this.visible = true;
