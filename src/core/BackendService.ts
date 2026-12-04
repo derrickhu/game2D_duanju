@@ -89,6 +89,14 @@ export class BackendError extends Error {
   }
 }
 
+export function extractOpenId(userId: string): string {
+  if (!userId) return '';
+  if (userId.startsWith('wx:') || userId.startsWith('dy:')) {
+    return userId.slice(3);
+  }
+  return '';
+}
+
 class BackendServiceClass {
   private _stored: StoredToken | null = null;
   private _loginInflight: Promise<StoredToken> | null = null;
@@ -99,6 +107,22 @@ class BackendServiceClass {
 
   get userId(): string {
     return this._stored?.userId || '';
+  }
+
+  /** 从 userId（wx:{openid} / dy:{openid}）提取原始 openid */
+  get openId(): string {
+    return extractOpenId(this.userId);
+  }
+
+  /** 读取本地缓存的身份信息（仅用于开发工具诊断打印，不触发网络请求） */
+  peekCachedIdentity(): { userId: string; openId: string; platform: string } {
+    const src = this._stored ?? this._loadTokenFromStorage();
+    const uid = src?.userId || '';
+    return {
+      userId: uid,
+      openId: extractOpenId(uid),
+      platform: src?.platform || '',
+    };
   }
 
   get platform(): string {
@@ -113,6 +137,7 @@ class BackendServiceClass {
     const cached = this._loadTokenFromStorage();
     if (cached && cached.expiresAt - Date.now() > 60_000) {
       this._stored = cached;
+      console.log(`[Backend] token restored userId=${cached.userId} openid=${extractOpenId(cached.userId) || '(匿名)'}`);
       return cached;
     }
     if (this._loginInflight) return this._loginInflight;
@@ -171,7 +196,7 @@ class BackendServiceClass {
     };
     this._stored = stored;
     this._saveTokenToStorage(stored);
-    console.log(`[Backend] login ok userId=${stored.userId}`);
+    console.log(`[Backend] login ok userId=${stored.userId} openid=${extractOpenId(stored.userId) || '(匿名)'}`);
     return stored;
   }
 

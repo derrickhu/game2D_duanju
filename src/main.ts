@@ -1,8 +1,9 @@
 import '@/core/pixiUnsafeEvalPatch';
 import { analytics, initAnalytics, setAnalyticsUserId } from '@/analytics';
-import { SAVE_KEY } from '@/config/CloudConfig';
+import { BACKEND_ENABLED, SAVE_KEY } from '@/config/CloudConfig';
 import { EV } from '@/config/events';
 import { AudioManager } from '@/core/AudioManager';
+import { BackendService } from '@/core/BackendService';
 import { CdnAssetService } from '@/core/CdnAssetService';
 import { EventBus } from '@/core/EventBus';
 import { Game } from '@/core/Game';
@@ -46,6 +47,29 @@ function installErrorHooks(): void {
   };
 }
 
+function logDevAccountIdentity(): void {
+  if (!Platform.isDevtools && Platform.isMinigame) return;
+  const cached = BackendService.peekCachedIdentity();
+  const userId = CloudSyncManager.userId || cached.userId;
+  const openId = CloudSyncManager.openId || cached.openId;
+  const anonId = Platform.getStorageSync('__gp_analytics_anonymous_id__') || '';
+  const saveKey = Platform.storageKey(SAVE_KEY);
+  const envLabel = Platform.isDevtools ? `${Platform.name} (devtools)` : Platform.name;
+  const openIdDisplay = openId
+    || (BACKEND_ENABLED ? '(登录未返回 openid)' : '(BACKEND_ENABLED=false，后端 duanju-api 未开启，暂无法换取微信 openid)');
+  console.log(
+    [
+      '[duanju] ========== 模拟器登录账号信息 ==========',
+      `[duanju] platform    : ${envLabel}`,
+      `[duanju] openid      : ${openIdDisplay}`,
+      `[duanju] userId      : ${userId || '(未登录后端)'}`,
+      `[duanju] anonymousId : ${anonId || '(未生成)'}  <-- 经分埋点当前账号标识`,
+      `[duanju] saveKey     : ${saveKey}`,
+      '[duanju] =========================================',
+    ].join('\n'),
+  );
+}
+
 async function main(): Promise<void> {
   initAnalytics();
   installErrorHooks();
@@ -77,6 +101,7 @@ async function main(): Promise<void> {
   });
   const startupSync = await CloudSyncManager.awaitStartupSync();
   if (CloudSyncManager.userId) setAnalyticsUserId(CloudSyncManager.userId);
+  logDevAccountIdentity();
   loading.setProgress(0.5);
 
   SaveManager.load();

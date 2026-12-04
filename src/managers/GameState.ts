@@ -12,6 +12,7 @@ import { TUTORIAL_STEPS, analytics } from '@/analytics';
 import { EV } from '@/config/events';
 import { EventBus } from '@/core/EventBus';
 import { Game } from '@/core/Game';
+import { CloudSyncManager } from '@/managers/CloudSyncManager';
 import { SaveManager } from '@/managers/SaveManager';
 import * as A from '@/sim/actions';
 import { computeSynergies, incomePerSec, isFeverActive, tapValue, type EmpireSynergies } from '@/sim/economy';
@@ -54,6 +55,7 @@ class GameStateClass {
   private _comboUntil = 0;
   private _autoTapAcc = 0;
   private _started = false;
+  private _resetting = false;
 
   get save(): GameSave {
     return SaveManager.data;
@@ -599,7 +601,35 @@ class GameStateClass {
     this.flush();
   }
 
+  /** GM 一键清空存档（同步清空内存、本地缓存及云端旧档） */
+  async gmResetSave(): Promise<void> {
+    this._resetting = true;
+    this._tapTimes = [];
+    this._comboUntil = 0;
+    this._autoTapAcc = 0;
+    this._lastSaveAt = Date.now();
+    SaveManager.reset();
+    if (CloudSyncManager.enabled) {
+      try {
+        await CloudSyncManager.flushNow('gm-reset');
+      } catch (e) {
+        console.warn('[GM] 重置存档同步云端失败:', e);
+      }
+    }
+    EventBus.emit(EV.moneyChanged);
+    EventBus.emit(EV.rosesChanged);
+    EventBus.emit(EV.inspirationChanged);
+    EventBus.emit(EV.shopChanged, null);
+    EventBus.emit(EV.staffChanged);
+    EventBus.emit(EV.recipeChanged);
+    EventBus.emit(EV.dispatchChanged);
+    EventBus.emit(EV.stockChanged);
+    EventBus.emit(EV.saveChanged);
+    console.log(`[GM] 存档已清空 openid=${CloudSyncManager.openId || '(无)'} userId=${CloudSyncManager.userId || '(本地)'}`);
+  }
+
   flush(): void {
+    if (this._resetting) return;
     this.save.lastActiveAt = Date.now();
     SaveManager.flush();
     this._lastSaveAt = Date.now();

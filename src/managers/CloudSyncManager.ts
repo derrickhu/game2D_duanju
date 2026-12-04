@@ -74,6 +74,10 @@ class CloudSyncManagerClass {
     return BackendService.userId;
   }
 
+  get openId(): string {
+    return BackendService.openId;
+  }
+
   /** 账号已走过新手。清本地缓存 / 换机登录后仍跳过。 */
   get accountTutorialCompleted(): boolean {
     return this._tutorialCompleted;

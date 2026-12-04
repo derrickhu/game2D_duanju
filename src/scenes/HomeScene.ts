@@ -759,7 +759,7 @@ export class HomeScene implements Scene {
 
       this._quickDrawer.visible = false;
       const dw = 232;
-      const dh = 18 + 3 * 50;
+      const dh = 18 + 4 * 50;
       const dBg = new PIXI.Graphics();
       drawCreamCard(dBg, 0, 0, dw, dh, 20, { fill: 0xFFFDF9, alpha: 0.98, borderColor: 0xDFB870 });
       this._quickDrawer.addChild(dBg);
@@ -801,6 +801,34 @@ export class HomeScene implements Scene {
         void OfflineModal.show(3600, Math.max(85306, Math.floor(GameState.incomePerSec * 1800)), () => {
           this._livingStage.triggerUpgradeCelebration(undefined, this._walletGlobalPos());
         });
+      });
+      addDevRow(3, ICONS.lock, 'GM 一键清除存档', 0xC63B32, () => {
+        void (async () => {
+          const ok = await showDialog({
+            title: 'GM · 一键清除存档',
+            content: '确定清空当前测试账号的全部存档进度，从序章第 0 天重新开始吗？',
+            confirmText: '确认清除并重开',
+            cancelText: '取消',
+          });
+          if (!ok) return;
+          await GameState.gmResetSave();
+          ToastManager.show('GM：存档已清空，正在重启...', 'success');
+          globalThis.setTimeout(() => {
+            if (Platform.restartMiniProgram()) return;
+            if (typeof window !== 'undefined' && window.location) {
+              try {
+                const url = new URL(window.location.href);
+                if (url.searchParams.has('preset')) {
+                  url.searchParams.delete('preset');
+                  window.history.replaceState(null, '', url.toString());
+                }
+              } catch (_) {}
+              window.location.reload();
+              return;
+            }
+            this._refreshHud();
+          }, 360);
+        })();
       });
     }
   }
