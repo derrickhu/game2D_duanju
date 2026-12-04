@@ -263,11 +263,15 @@ export const ORDER_BUBBLE_ICONS: Readonly<Record<OutfitId, readonly [string, str
   crimson_gown: [ICONS.crown, SHOP_STICKER_ICONS.hotel, SHOP_STICKER_ICONS.group],
 };
 
-/** 男主拍立得回忆卡封面插画映射（76 张专属韩漫 CG 已全量配齐） */
+/** 男主拍立得回忆卡封面插画映射（80 张专属韩漫 CG 已全量配齐） */
 export const HERO_THUMB_POOL: Readonly<Record<HeroId, readonly string[]>> = {
   luyu: [
+    'subpkg_images/cg_luyu_b1.jpg',
+    'subpkg_images/cg_luyu_b2.jpg',
+    'subpkg_images/cg_luyu_b3.jpg',
     'subpkg_images/cg_luyu_b4.jpg',
     'subpkg_images/cg_luyu_b5.jpg',
+    'subpkg_images/cg_luyu_ending.jpg',
     'subpkg_images/cg_luyu_h1.jpg',
     'subpkg_images/cg_luyu_h2.jpg',
     'subpkg_images/cg_luyu_extra.jpg',

@@ -828,8 +828,8 @@ export class HeroPage extends Page {
         if (!isTextureReady(tex)) return;
         sp.texture = tex;
         const fit = fitCover(tex.width, tex.height, cw, ch);
-        // 人物 CG 人脸偏上部，向上对齐保证两位主角眉眼完整入画！
-        applyFit(sp, { ...fit, x: ox + fit.x, y: oy + Math.min(0, fit.y * (vertical ? 0.24 : 0.36)) });
+        // 人物 CG 双人眉眼多位于画面 20%~55%，取 0.52 居中微偏上保证双主角人脸均稳居标题上方
+        applyFit(sp, { ...fit, x: ox + fit.x, y: oy + Math.min(0, fit.y * (vertical ? 0.24 : 0.52)) });
       };
       if (isTextureReady(gameTexture(thumbPath))) fitThumb();
       else whenTextureReady(thumbPath, fitThumb);
