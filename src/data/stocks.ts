@@ -3,6 +3,7 @@
  * 5 支世界观强关联股票（含高波动宿敌股「苏氏食品」专供借券做空打脸）+ 15 条商海风声与男主内幕批注。
  */
 import type { HeroId } from './story.ts';
+import type { ShopId } from './world.ts';
 
 export type StockId = 'sushi' | 'oldst' | 'chain' | 'glow' | 'star';
 
@@ -16,6 +17,12 @@ export interface StockDef {
   maxPrice: number;
   volatility: number; // 单轮基础随机振幅
   rivalTag?: string;
+  /** 解锁该标的所需的关联产业（开业即解锁，未设则进入晚星风投即可操盘） */
+  unlockShop?: ShopId;
+  /** 解锁该标的所需的关联男主（结识即解锁，与 unlockShop 满足其一即可） */
+  unlockHero?: HeroId;
+  /** 未解锁时的简短条件文案（不剧透未结识男主姓名） */
+  unlockHint?: string;
 }
 
 export const STOCKS: readonly StockDef[] = [
@@ -49,6 +56,9 @@ export const STOCKS: readonly StockDef[] = [
     minPrice: 12,
     maxPrice: 98,
     volatility: 0.09,
+    unlockShop: 'garage',
+    unlockHero: 'qinye',
+    unlockHint: '开业「改装车行」或结识对应合伙人后解锁',
   },
   {
     id: 'glow',
@@ -59,6 +69,9 @@ export const STOCKS: readonly StockDef[] = [
     minPrice: 28,
     maxPrice: 210,
     volatility: 0.11,
+    unlockShop: 'clinic',
+    unlockHero: 'xuzhiheng',
+    unlockHint: '开业「医美诊所」或结识对应合伙人后解锁',
   },
   {
     id: 'star',
@@ -69,6 +82,9 @@ export const STOCKS: readonly StockDef[] = [
     minPrice: 18,
     maxPrice: 175,
     volatility: 0.14,
+    unlockShop: 'agency',
+    unlockHero: 'zhouyining',
+    unlockHint: '开业「经纪公司」或结识对应合伙人后解锁',
   },
 ];
 

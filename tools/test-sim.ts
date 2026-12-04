@@ -40,7 +40,10 @@ import {
 import { CHAPTER_BATTLES } from '../src/data/battleCards.ts';
 import { buildBattleHand, evaluateSuitRelation, resolveCardClash } from '../src/sim/battle.ts';
 import { shopIncomeIn } from '../src/sim/economy.ts';
-import { currentStockPrice } from '../src/sim/stockSim.ts';
+import { DISPATCH_BY_ID } from '../src/data/dispatch.ts';
+import { STOCK_RUMORS } from '../src/data/stocks.ts';
+import { rollDispatchBoard } from '../src/sim/dispatchSim.ts';
+import { advanceStockMarket, currentRumor, currentStockPrice, isInsiderUnlocked, isStockUnlocked } from '../src/sim/stockSim.ts';
 import { claimQuest, currentQuest } from '../src/sim/quests.ts';
 import {
   ALL_FEATURE_IDS,
@@ -313,6 +316,41 @@ test('晚星风投：借券做空苏氏食品暴利 + 亏损绝不倒扣历史�
   assert.equal(s.netWorth, peakNetWorth);
 
   assert.equal(spendInsiderToken(s, NOW), true);
+
+  // 渐进开放校验：初始仅开放苏氏与老街，其余三股未解锁且拒绝下单
+  assert.equal(isStockUnlocked(s, 'sushi'), true);
+  assert.equal(isStockUnlocked(s, 'oldst'), true);
+  assert.equal(isStockUnlocked(s, 'chain'), false);
+  assert.equal(isStockUnlocked(s, 'glow'), false);
+  assert.equal(isStockUnlocked(s, 'star'), false);
+  assert.equal(tradeStock(s, 'star', 'long', 0.5).ok, false);
+
+  // 即使老档 stockRumorId 指向未解锁标的，currentRumor 也自动回落到已开放标的；且多次刷新绝不刷出未解锁赛道风声
+  s.stockRumorId = 'rm_star_flop';
+  assert.equal(isStockUnlocked(s, currentRumor(s).stockId), true);
+  for (let i = 0; i < 12; i++) {
+    advanceStockMarket(s, NOW + i * 20_000);
+    assert.equal(isStockUnlocked(s, currentRumor(s).stockId), true);
+  }
+
+  // 严格男主结识门禁：哪怕养出 3★ 风控店员，未结识对应男主也不得提前泄露男主密报！
+  s.staff.chenlie = 50; // ★4 风控店员
+  const shenRumor = STOCK_RUMORS.find((r) => r.insiderHero === 'shenyan')!;
+  assert.equal(isInsiderUnlocked(s, shenRumor), false);
+  s.bonds.shenyan = 1;
+  assert.equal(isInsiderUnlocked(s, shenRumor), true);
+
+  // 开业「经纪公司」或结识「周以宁」即可解锁「顶流娱乐」
+  s.bonds.zhouyining = 1;
+  assert.equal(isStockUnlocked(s, 'star'), true);
+
+  // 外勤商单严格按章节过滤：第 0 章绝不越级刷出第 1~2 章 CBD 商单
+  const ch0 = createSave(NOW);
+  const board = rollDispatchBoard(ch0);
+  assert.equal(board.length, 4);
+  for (const mid of board) {
+    assert.equal(DISPATCH_BY_ID.get(mid)?.minChapter, 0);
+  }
 });
 
 test('3回合商战三系克制倍率、商圈冠名加成与三选一检定/豪赌奇遇', () => {

@@ -5,12 +5,31 @@
  * - 严格遵守「盈利同时涨现金与历史身价，亏损只扣本金绝不倒扣历史身价」。
  */
 import { STOCKS, STOCK_BY_ID, STOCK_RUMORS, type StockDef, type StockId, type StockRumorDef } from '../data/stocks.ts';
-import { specialtyTotalStars } from './dispatchSim.ts';
 import { effectiveBond } from './unlocks.ts';
 import type { GameSave, StockPosition } from './save.ts';
 
 export const STOCK_TICK_MS = 20_000;
 export const MAX_PRICE_HISTORY = 16;
+
+/**
+ * 标的渐进开放判定：
+ * - 苏氏食品 / 老街文旅初始即开放；
+ * - 云城冷链 / 星耀医美 / 顶流娱乐需开业对应产业或结识对应男主后解锁；
+ * - 若老存档已持有该股仓位，自动视为已开放以免资金锁死。
+ */
+export function isStockUnlocked(save: GameSave, id: StockId): boolean {
+  const def = STOCK_BY_ID.get(id);
+  if (!def) return false;
+  if (!def.unlockShop && !def.unlockHero) return true;
+  if (save.stockPositions?.[id]) return true;
+  if (def.unlockShop && (save.shops?.[def.unlockShop] ?? 0) > 0) return true;
+  if (def.unlockHero && effectiveBond(save, def.unlockHero) >= 1) return true;
+  return false;
+}
+
+export function unlockedStocks(save: GameSave): StockDef[] {
+  return STOCKS.filter((s) => isStockUnlocked(save, s.id));
+}
 
 export function currentStockPrice(save: GameSave, id: StockId): number {
   const hist = save.stockPrices?.[id];
@@ -31,15 +50,19 @@ export function stockLastChangePct(save: GameSave, id: StockId): number {
   return (cur - prev) / prev;
 }
 
+/** 仅返回当前已开放标的的风声（防止老存档或初始状态展示未解锁赛道风声与未结识男主） */
 export function currentRumor(save: GameSave): StockRumorDef {
-  return STOCK_RUMORS.find((r) => r.id === save.stockRumorId) ?? STOCK_RUMORS[0];
+  const hit = STOCK_RUMORS.find((r) => r.id === save.stockRumorId);
+  if (hit && isStockUnlocked(save, hit.stockId)) return hit;
+  const openPool = STOCK_RUMORS.filter((r) => isStockUnlocked(save, r.stockId));
+  // 优先回落到玩家已结识男主的风声（如陆屿），避免开局立刻撞上未结识锁态
+  const metFirst = openPool.find((r) => effectiveBond(save, r.insiderHero) >= 1);
+  return metFirst ?? openPool[0] ?? STOCK_RUMORS[0];
 }
 
-/** 玩家是否已结识对应男主（或风控店员总星级 ≥ 3★），以解锁红字精准内幕批注 */
+/** 必须真正结识该风声对应的男主后，才展示男主形象、姓名与精准多空内幕密报 */
 export function isInsiderUnlocked(save: GameSave, rumor: StockRumorDef): boolean {
-  if (effectiveBond(save, rumor.insiderHero) >= 1) return true;
-  if (specialtyTotalStars(save, 'fin') >= 3) return true;
-  return false;
+  return effectiveBond(save, rumor.insiderHero) >= 1;
 }
 
 /** 计算持仓当前结算市值与浮动盈亏比例 */
@@ -81,11 +104,16 @@ export function advanceStockMarket(save: GameSave, now: number, rng = Math.rando
     save.stockPrices[def.id] = arr;
   }
 
-  // 轮换下一条不重复的商海风声（40% 概率聚焦宿敌苏氏食品，保证做空爽点高频出现）
-  const others = STOCK_RUMORS.filter((r) => r.id !== activeRumor.id);
-  const sushiPool = others.filter((r) => r.stockId === 'sushi');
-  const pool = rng() < 0.42 && sushiPool.length > 0 ? sushiPool : others;
-  const picked = pool[Math.floor(rng() * pool.length)] ?? STOCK_RUMORS[0];
+  // 仅从当前已开放标的池中轮换下一条风声（且高概率倾向已结识男主提供有效密报，绝不剧透未解锁赛道！）
+  const openRumors = STOCK_RUMORS.filter((r) => isStockUnlocked(save, r.stockId));
+  const others = openRumors.filter((r) => r.id !== activeRumor.id);
+  const candPool = others.length > 0 ? others : openRumors;
+  const metCand = candPool.filter((r) => effectiveBond(save, r.insiderHero) >= 1);
+  // 若有已结识男主的内幕风声，75% 概率从中抽取；保留 25% 神秘未破译风声制造探索期待
+  const weighted = metCand.length > 0 && rng() < 0.75 ? metCand : candPool;
+  const sushiPool = weighted.filter((r) => r.stockId === 'sushi');
+  const pool = rng() < 0.45 && sushiPool.length > 0 ? sushiPool : weighted;
+  const picked = pool[Math.floor(rng() * pool.length)] ?? openRumors[0] ?? STOCK_RUMORS[0];
   save.stockRumorId = picked.id;
   save.stockNextTickAt = now + STOCK_TICK_MS;
 }
@@ -97,6 +125,10 @@ export function openOrAddPosition(
   direction: 'long' | 'short',
   budgetRatio: number,
 ): { ok: boolean; reason?: string; invested: number } {
+  if (!isStockUnlocked(save, stockId)) {
+    const def = STOCK_BY_ID.get(stockId);
+    return { ok: false, reason: def?.unlockHint ?? '该标的尚未开放操盘', invested: 0 };
+  }
   const clampedRatio = Math.max(0.05, Math.min(1, budgetRatio));
   const spend = Math.floor(save.money * clampedRatio);
   if (spend < 100) return { ok: false, reason: '至少需要 ¥100 流动现金建仓', invested: 0 };

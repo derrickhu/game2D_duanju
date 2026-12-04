@@ -166,6 +166,8 @@ export function readyTextureSize(tex: PIXI.Texture, fallback = 256): { w: number
 
 /** 真灰度，不要用 tint 压暗——带颜色的暗调看起来仍像没解锁的彩图。 */
 let _gray: PIXI.ColorMatrixFilter | null = null;
+let _silhouetteCool: PIXI.ColorMatrixFilter | null = null;
+let _silhouetteDark: PIXI.ColorMatrixFilter | null = null;
 
 export function applyGray(target: PIXI.DisplayObject): void {
   if (!_gray) {
@@ -173,6 +175,35 @@ export function applyGray(target: PIXI.DisplayObject): void {
     _gray.desaturate();
   }
   target.filters = [_gray];
+}
+
+/**
+ * 纯剪影滤镜（通过 alpha 列 m[3]/m[8]/m[13] 着色，透明底保持 0 透明无方框，人物轮廓完全变为高级灰/暗蓝剪影，零五官剧透）。
+ */
+export function applySilhouette(target: PIXI.DisplayObject, tone: 'cool' | 'dark' = 'cool'): void {
+  if (tone === 'dark') {
+    if (!_silhouetteDark) {
+      _silhouetteDark = new PIXI.ColorMatrixFilter();
+      _silhouetteDark.matrix = [
+        0, 0, 0, 0.24, 0,
+        0, 0, 0, 0.30, 0,
+        0, 0, 0, 0.42, 0,
+        0, 0, 0, 1, 0,
+      ];
+    }
+    target.filters = [_silhouetteDark];
+    return;
+  }
+  if (!_silhouetteCool) {
+    _silhouetteCool = new PIXI.ColorMatrixFilter();
+    _silhouetteCool.matrix = [
+      0, 0, 0, 0.38, 0,
+      0, 0, 0, 0.40, 0,
+      0, 0, 0, 0.45, 0,
+      0, 0, 0, 1, 0,
+    ];
+  }
+  target.filters = [_silhouetteCool];
 }
 
 const figurePaths = new WeakMap<PIXI.Sprite, string>();

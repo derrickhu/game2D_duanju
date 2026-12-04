@@ -111,10 +111,12 @@ export class StorySheet extends Page {
     chap.position.set(stubCx, CARD_H / 2 + 28);
     card.addChild(chap);
 
-    // 右侧主票面内容区
+    // 右侧主票面内容区（远期未解锁章节隐藏剧透标题与宿敌，仅预告紧邻下一章！）
     const x0 = STUB_W + 26;
     const right = w - 24;
-    const title = makeText(ch.title, 29, open ? COLORS.ink : COLORS.inkSoft, true);
+    const isFarFuture = !open && !showProgress;
+    const titleStr = isFarFuture ? `第 ${ch.id} 章 · 神秘剧情` : ch.title;
+    const title = makeText(titleStr, 29, open ? COLORS.ink : COLORS.inkSoft, true);
     title.position.set(x0, 20);
     card.addChild(title);
 
@@ -142,8 +144,8 @@ export class StorySheet extends Page {
       card.addChild(badgeSkin, tag);
     }
 
-    // 宿敌商战徽章（零 Emoji！使用糖果珐琅玫瑰贴纸）
-    if (ch.rival) {
+    // 宿敌商战徽章（仅已开启或紧邻下一章展示宿敌，远期章节防剧透！）
+    if (ch.rival && !isFarFuture) {
       const ry = 66;
       const rivalStr = battleDone
         ? `已打脸 · ${ch.rival.rivalName}`

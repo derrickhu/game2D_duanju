@@ -740,21 +740,24 @@ export class ShopMap extends PIXI.Container {
       const met = effectiveBond(save, hero.id) > 0;
       const hx = -pw / 2 + 15;
       const ring = new PIXI.Graphics()
-        .lineStyle(1.8, met ? COLORS.rose : 0xCDB89D, 1)
-        .beginFill(0xFFF7EA, 1)
+        .lineStyle(1.8, met ? COLORS.rose : 0xB8BECA, 1)
+        .beginFill(met ? 0xFFF7EA : 0xD9DFE9, 1)
         .drawCircle(hx, 0, 13.5)
         .endFill();
-      const face = new PIXI.Sprite();
-      face.anchor.set(0.5);
-      face.position.set(hx, 0);
-      if (!met) {
-        applyGray(face);
-        face.alpha = 0.65;
+      if (met) {
+        const face = new PIXI.Sprite();
+        face.anchor.set(0.5);
+        face.position.set(hx, 0);
+        const mask = new PIXI.Graphics().beginFill(0xFFFFFF).drawCircle(hx, 0, 12).endFill();
+        face.mask = mask;
+        showFigure(face, heroPortraitPath(hero.id), 25, 25);
+        wrap.addChild(ring, mask, face);
+      } else {
+        const q = makeText('?', 15, 0x5A6475, true);
+        q.anchor.set(0.5);
+        q.position.set(hx, 0.5);
+        wrap.addChild(ring, q);
       }
-      const mask = new PIXI.Graphics().beginFill(0xFFFFFF).drawCircle(hx, 0, 12).endFill();
-      face.mask = mask;
-      showFigure(face, heroPortraitPath(hero.id), 25, 25);
-      wrap.addChild(ring, mask, face);
     }
 
     return wrap;
@@ -824,21 +827,24 @@ export class ShopMap extends PIXI.Container {
       const hx = 25;
       const hy = 25;
       const ring = new PIXI.Graphics()
-        .lineStyle(2.2, met ? COLORS.rose : 0xD2BFA6, 1)
-        .beginFill(0xFFFDF8, 1)
+        .lineStyle(2.2, met ? COLORS.rose : 0xB8BECA, 1)
+        .beginFill(met ? 0xFFFDF8 : 0xD9DFE9, 1)
         .drawCircle(hx, hy, 19)
         .endFill();
-      const face = new PIXI.Sprite();
-      face.anchor.set(0.5);
-      face.position.set(hx, hy);
-      if (!met) {
-        applyGray(face);
-        face.alpha = 0.65;
+      if (met) {
+        const face = new PIXI.Sprite();
+        face.anchor.set(0.5);
+        face.position.set(hx, hy);
+        const hMask = new PIXI.Graphics().beginFill(0xFFFFFF).drawCircle(hx, hy, 17).endFill();
+        face.mask = hMask;
+        showFigure(face, heroPortraitPath(hero.id), 35, 35);
+        pedestalWrap.addChild(ring, hMask, face);
+      } else {
+        const q = makeText('?', 20, 0x5A6475, true);
+        q.anchor.set(0.5);
+        q.position.set(hx, hy + 0.5);
+        pedestalWrap.addChild(ring, q);
       }
-      const hMask = new PIXI.Graphics().beginFill(0xFFFFFF).drawCircle(hx, hy, 17).endFill();
-      face.mask = hMask;
-      showFigure(face, heroPortraitPath(hero.id), 35, 35);
-      pedestalWrap.addChild(ring, hMask, face);
     }
 
     if (level > 0) {
@@ -1167,21 +1173,24 @@ export class ShopMap extends PIXI.Container {
       const hx = px + 30;
       const hy = py + 30;
       const ring = new PIXI.Graphics()
-        .lineStyle(2.6, met ? 0xFFFDF8 : 0xD8C6AD, 1)
-        .beginFill(0xFFF6E6, 1)
+        .lineStyle(2.6, met ? 0xFFFDF8 : 0xB8BECA, 1)
+        .beginFill(met ? 0xFFF6E6 : 0xD9DFE9, 1)
         .drawCircle(hx, hy, 24)
         .endFill();
-      const face = new PIXI.Sprite();
-      face.anchor.set(0.5);
-      face.position.set(hx, hy);
-      if (!met) {
-        applyGray(face);
-        face.alpha = 0.65;
+      if (met) {
+        const face = new PIXI.Sprite();
+        face.anchor.set(0.5);
+        face.position.set(hx, hy);
+        const hMask = new PIXI.Graphics().beginFill(0xFFFFFF).drawCircle(hx, hy, 21.5).endFill();
+        face.mask = hMask;
+        showFigure(face, heroPortraitPath(hero.id), 45, 45);
+        card.addChild(ring, hMask, face);
+      } else {
+        const q = makeText('?', 24, 0x5A6475, true);
+        q.anchor.set(0.5);
+        q.position.set(hx, hy + 0.5);
+        card.addChild(ring, q);
       }
-      const hMask = new PIXI.Graphics().beginFill(0xFFFFFF).drawCircle(hx, hy, 21.5).endFill();
-      face.mask = hMask;
-      showFigure(face, heroPortraitPath(hero.id), 45, 45);
-      card.addChild(ring, hMask, face);
     }
 
     const eqListKey = level > 0 ? save.equippedRecipes?.[shop.id] : undefined;

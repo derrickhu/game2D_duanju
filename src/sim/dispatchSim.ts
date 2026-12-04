@@ -107,14 +107,34 @@ export function recommendDispatchTeam(save: GameSave, mission: DispatchMissionDe
   return picked;
 }
 
-/** 补充刷新待接取的 4 张外勤商单悬赏 */
+/** 补充刷新待接取的 4 张外勤商单悬赏（严格遵循章节门槛，不提前泄露高章节委托，并兼顾当前已录用人数） */
 export function rollDispatchBoard(save: GameSave): string[] {
   const ch = currentChapter(save.netWorth);
+  const hiredCount = STAFF.filter((s) => (save.staff?.[s.id] ?? 0) > 0).length;
+  const maxFitSlots = Math.max(1, Math.min(3, hiredCount + 1));
   const activeIds = new Set((save.dispatches ?? []).map((d) => d.missionId));
-  const pool = DISPATCH_MISSIONS.filter((m) => ch >= m.minChapter && !activeIds.has(m.id));
-  const fallback = pool.length >= 4 ? pool : DISPATCH_MISSIONS.slice(0, 6);
-  const shuffled = [...fallback].sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, 4).map((m) => m.id);
+
+  // 严格只从当前章节已解锁任务池中抽取，彻底修复第 0 章误刷出第 1~2 章 CBD 任务的问题
+  const chapterPool = DISPATCH_MISSIONS.filter((m) => ch >= m.minChapter);
+  const avail = chapterPool.filter((m) => !activeIds.has(m.id));
+  const fitAvail = avail.filter((m) => m.slots <= maxFitSlots);
+
+  const primary = fitAvail.length > 0 ? fitAvail : avail.length > 0 ? avail : chapterPool;
+  const shuffled = [...primary].sort(() => Math.random() - 0.5);
+
+  const picked: string[] = [];
+  for (const m of shuffled) {
+    if (picked.length >= 4) break;
+    picked.push(m.id);
+  }
+  // 极早期解锁池不足 4 个时，从已解锁章节池循环补齐，绝不越级泄露后续章节
+  const padSource = chapterPool.length > 0 ? chapterPool : DISPATCH_MISSIONS.slice(0, 3);
+  let padIdx = 0;
+  while (picked.length < 4) {
+    picked.push(padSource[padIdx % padSource.length].id);
+    padIdx += 1;
+  }
+  return picked;
 }
 
 /** 是否有已完成待领取的外勤任务 */

@@ -39,7 +39,7 @@ import {
   makeStickerSprite,
   makeText,
 } from '@/ui/theme';
-import { applyGray, gameTexture, isTextureReady, whenTextureReady } from '@/utils/assets';
+import { applySilhouette, gameTexture, isTextureReady, whenTextureReady } from '@/utils/assets';
 import { HirePopup } from './HirePopup';
 import { StaffPickerModal } from './StaffPickerModal';
 import { StaffPolaroidModal } from './StaffPolaroidModal';
@@ -348,10 +348,10 @@ export class StaffSheet extends PIXI.Container {
       fig.scale.set(Math.min((figH - 18) / tex.height, (w - 28) / tex.width));
       fig.position.set(w / 2, figH);
       if (!available) {
-        applyGray(fig);
-        fig.alpha = 0.48;
+        applySilhouette(fig, 'cool');
+        fig.alpha = 0.85;
       } else if (!hired) {
-        fig.alpha = 0.9;
+        fig.alpha = 0.92;
       }
       const mask = new PIXI.Graphics().beginFill(0xffffff).drawRoundedRect(12, 12, w - 24, figH - 12, 20).endFill();
       fig.mask = mask;
@@ -426,7 +426,7 @@ export class StaffSheet extends PIXI.Container {
     name.position.set(20, y0);
     card.addChild(name);
 
-    const title = makeText(s.title, 18, COLORS.inkSoft, true);
+    const title = makeText(available ? s.title : '神秘精英', 18, COLORS.inkSoft, true);
     title.position.set(name.x + name.width + 8, y0 + 7);
     if (title.x + title.width > w - 88) title.scale.set(Math.max(0.75, (w - 88 - title.x) / title.width));
     card.addChild(title);

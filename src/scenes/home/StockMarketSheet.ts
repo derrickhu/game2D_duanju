@@ -10,10 +10,12 @@ import {
   ICONS,
   STOCK_UI_ASSETS,
   UI_SLICES,
+  heroFigurePath,
   heroPortraitPath,
 } from '@/data/art';
 import { STOCKS, STOCK_BY_ID, type StockDef, type StockId } from '@/data/stocks';
 import { heroById } from '@/data/story';
+import { shopById } from '@/data/world';
 import { EV } from '@/config/events';
 import { AudioManager } from '@/core/AudioManager';
 import { EventBus } from '@/core/EventBus';
@@ -30,6 +32,7 @@ import {
   currentRumor,
   currentStockPrice,
   isInsiderUnlocked,
+  isStockUnlocked,
   stockLastChangePct,
 } from '@/sim/stockSim';
 import { Button } from '@/ui/Button';
@@ -46,7 +49,7 @@ import {
 } from '@/ui/theme';
 import {
   applyFit,
-  applyGray,
+  applySilhouette,
   fitCover,
   gameTexture,
   isTextureReady,
@@ -137,7 +140,11 @@ export class StockMarketSheet extends Page {
   }
 
   protected override onOpen(): void {
-    const rumor = currentRumor(GameState.save);
+    const save = GameState.save;
+    if (!isStockUnlocked(save, this._selected)) {
+      this._selected = 'sushi';
+    }
+    const rumor = currentRumor(save);
     watchTextures(
       [
         STOCK_UI_ASSETS.penthouseBg,
@@ -147,6 +154,7 @@ export class StockMarketSheet extends Page {
         STOCK_UI_ASSETS.tabIdle,
         STOCK_UI_ASSETS.tabRumor,
         heroPortraitPath(rumor.insiderHero),
+        heroFigurePath(rumor.insiderHero),
         UI_SLICES.v16PillIvoryGold,
         UI_SLICES.v16PillSapphireGold,
         UI_SLICES.v16BtnCtaGold,
@@ -370,7 +378,7 @@ export class StockMarketSheet extends Page {
     whenTextureReady(STOCK_UI_ASSETS.intelCard, applyFrame);
     card.addChild(frameSp);
 
-    // 左侧：精准卡入精绘金框肖像槽内的竖版男主高清半身像（比例 0.0475..0.1485 × 0.166..0.825）
+    // 左侧：精准卡入精绘金框肖像槽内的竖版男主高清半身像；未结识时呈现神秘蓝灰剪影 + 问号（绝不剧透未结识男主五官！）
     const px = Math.round(w * 0.0475);
     const py = Math.round(h * 0.166);
     const pw = Math.round(w * 0.101);
@@ -382,27 +390,43 @@ export class StockMarketSheet extends Page {
       .endFill();
     const avSp = new PIXI.Sprite(PIXI.Texture.EMPTY);
     avSp.mask = pMask;
-    const hPath = heroPortraitPath(rumor.insiderHero);
-    const fitHero = (): void => {
-      if (avSp.destroyed) return;
-      const tex = gameTexture(hPath);
-      if (!isTextureReady(tex)) return;
-      avSp.texture = tex;
-      const fit = fitCover(tex.width, tex.height, pw, ph);
-      applyFit(avSp, { ...fit, x: px + fit.x, y: py + Math.min(0, fit.y * 0.35) });
-    };
-    if (isTextureReady(gameTexture(hPath))) fitHero();
-    else whenTextureReady(hPath, fitHero);
-    if (!unlocked) {
-      applyGray(avSp);
-      avSp.alpha = 0.56;
-    }
-    card.addChild(pMask, avSp);
+    if (unlocked) {
+      const hPath = heroPortraitPath(rumor.insiderHero);
+      const fitHero = (): void => {
+        if (avSp.destroyed) return;
+        const tex = gameTexture(hPath);
+        if (!isTextureReady(tex)) return;
+        avSp.texture = tex;
+        const fit = fitCover(tex.width, tex.height, pw, ph);
+        applyFit(avSp, { ...fit, x: px + fit.x, y: py + Math.min(0, fit.y * 0.35) });
+      };
+      if (isTextureReady(gameTexture(hPath))) fitHero();
+      else whenTextureReady(hPath, fitHero);
+      card.addChild(pMask, avSp);
+    } else {
+      // 未结识男主：用透明全身立绘上半身裁剪 + 纯剪影滤镜，打造高奢神秘剪影
+      const fPath = heroFigurePath(rumor.insiderHero);
+      const fitSil = (): void => {
+        if (avSp.destroyed) return;
+        const tex = gameTexture(fPath);
+        if (!isTextureReady(tex)) return;
+        avSp.texture = tex;
+        const sc = (ph * 2.55) / tex.height;
+        avSp.scale.set(sc);
+        avSp.anchor.set(0.5, 0);
+        avSp.position.set(px + pw / 2, py + 4);
+      };
+      applySilhouette(avSp, 'dark');
+      if (isTextureReady(gameTexture(fPath))) fitSil();
+      else whenTextureReady(fPath, fitSil);
 
-    if (!unlocked) {
-      const lock = makeStickerSprite(ICONS.lock, 28, 28, true);
+      const qTxt = makeText('?', 34, 0xF5D488, true);
+      qTxt.anchor.set(0.5);
+      qTxt.position.set(px + pw / 2, py + ph / 2);
+      qTxt.alpha = 0.92;
+      const lock = makeStickerSprite(ICONS.lock, 24, 24, true);
       lock.position.set(px + pw - 8, py + ph - 8);
-      card.addChild(lock);
+      card.addChild(pMask, avSp, qTxt, lock);
     }
 
     // 右侧深蓝宝石丝缎区：高对比象牙金标牌 + 亮白新闻大字 + 鎏金密报提示
@@ -434,6 +458,18 @@ export class StockMarketSheet extends Page {
       dirTxt.anchor.set(0.5);
       dirTxt.position.set(dirX + dirW / 2, 32);
       card.addChild(dirBg, dirTxt);
+    } else {
+      const lockW = 114;
+      const lockX = tx + stockTagW + 10;
+      const lockBg = new PIXI.Graphics()
+        .lineStyle(1.1, 0x7A94BD, 0.72)
+        .beginFill(0x16294F, 0.92)
+        .drawRoundedRect(lockX, 18, lockW, 28, 14)
+        .endFill();
+      const lockTxt = makeText('密报未破译', 14, 0xB8CCEC, true);
+      lockTxt.anchor.set(0.5);
+      lockTxt.position.set(lockX + lockW / 2, 32);
+      card.addChild(lockBg, lockTxt);
     }
 
     // 右上轻雅焦点提示
@@ -448,10 +484,11 @@ export class StockMarketSheet extends Page {
     if (headTxt.width > tw) headTxt.scale.set(tw / headTxt.width);
     card.addChild(headTxt);
 
-    // 底部男主私密研判（亮香槟金 16px 粗体）
+    // 底部男主私密研判（仅结识该男主后解锁密报；未结识时不剧透男主姓名与多空结论！）
+    const heroShopHint = hero.shop ? `开业「${shopById(hero.shop).name}」邂逅神秘合伙人` : '推进主线剧情邂逅关键人物';
     const noteStr = unlocked
       ? `✦ ${rumor.insiderNote}`
-      : `结识「${hero.name}」或培养 3★ 风控店员破译精准多空方向`;
+      : `✦ 神秘知情人士 · ${heroShopHint}后解锁精准多空密报`;
     const noteTxt = makeText(noteStr, 16, unlocked ? 0xFFD984 : 0xA8C0E6, true);
     noteTxt.position.set(tx, 92);
     if (noteTxt.width > tw) noteTxt.scale.set(tw / noteTxt.width);
@@ -480,11 +517,12 @@ export class StockMarketSheet extends Page {
     const itemW = Math.floor((fullW - gap * (STOCKS.length - 1)) / STOCKS.length);
 
     STOCKS.forEach((st, idx) => {
+      const stockOpen = isStockUnlocked(save, st.id);
       const selected = st.id === this._selected;
       const cur = currentStockPrice(save, st.id);
       const chg = stockLastChangePct(save, st.id);
       const holding = Boolean(save.stockPositions[st.id]);
-      const isRumor = st.id === rumor.stockId;
+      const isRumor = stockOpen && st.id === rumor.stockId;
 
       const cell = new PIXI.Container();
       cell.position.set(x + idx * (itemW + gap), y + (selected ? -5 : 0));
@@ -496,16 +534,18 @@ export class StockMarketSheet extends Page {
         .endFill();
       cell.addChild(sh);
 
-      // 精绘三态切牌贴图（选中=珠光香槟金带顶钻；风声未选=玫金蓝宝石；常规未选=银金深蓝宝石）
-      const tabPath = selected
-        ? STOCK_UI_ASSETS.tabActive
-        : isRumor
-          ? STOCK_UI_ASSETS.tabRumor
-          : STOCK_UI_ASSETS.tabIdle;
+      // 精绘三态切牌贴图（未开放标的显示暗蓝锁态；已开放：选中=珠光香槟金、风声未选=玫金蓝宝石、常规=银金深蓝宝石）
+      const tabPath = !stockOpen
+        ? STOCK_UI_ASSETS.tabIdle
+        : selected
+          ? STOCK_UI_ASSETS.tabActive
+          : isRumor
+            ? STOCK_UI_ASSETS.tabRumor
+            : STOCK_UI_ASSETS.tabIdle;
 
       const fallback = new PIXI.Graphics()
-        .lineStyle(selected ? 2.4 : 1.5, selected ? 0xE7C070 : isRumor ? 0xE58A7E : 0x7A90B5, 0.95)
-        .beginFill(selected ? 0xFFFBF0 : 0x15274C, 0.98)
+        .lineStyle(selected ? 2.4 : 1.5, selected && stockOpen ? 0xE7C070 : isRumor ? 0xE58A7E : 0x7A90B5, 0.95)
+        .beginFill(selected && stockOpen ? 0xFFFBF0 : 0x15274C, 0.98)
         .drawRoundedRect(0, 0, itemW, h, 16)
         .endFill();
       cell.addChild(fallback);
@@ -522,77 +562,109 @@ export class StockMarketSheet extends Page {
       };
       applyTab();
       whenTextureReady(tabPath, applyTab);
+      if (!stockOpen) {
+        tabSp.alpha = selected ? 0.92 : 0.72;
+      }
       cell.addChild(tabSp);
 
-      // 内嵌顶部状态微标（严格内置于牌框安全区内，绝不凸出边框外！）
-      if (isRumor) {
-        const rw = 44;
-        const rh = 19;
-        const rBg = new PIXI.Graphics()
-          .lineStyle(1, 0xFFE8C4, 0.72)
-          .beginFill(selected ? 0xD64840 : 0xC8423B, 0.96)
-          .drawRoundedRect(10, 9, rw, rh, 9.5)
-          .endFill();
-        const rTxt = makeText('风声', 12, 0xFFF9EC, true);
-        rTxt.anchor.set(0.5);
-        rTxt.position.set(10 + rw / 2, 9 + rh / 2);
-        cell.addChild(rBg, rTxt);
+      if (!stockOpen) {
+        // 未开放赛道：清晰展示股名 + 鎏金锁章 + 「待解锁」
+        if (selected) {
+          cell.addChild(
+            new PIXI.Graphics()
+              .lineStyle(2.0, 0xDFB870, 0.9)
+              .drawRoundedRect(1, 1, itemW - 2, h - 2, 15),
+          );
+        }
+        const name = makeText(st.name, 16, selected ? 0xE6EEFF : 0x9AB0D4, true);
+        name.anchor.set(0.5);
+        name.position.set(itemW / 2, 26);
+        if (name.width > itemW - 18) name.scale.set((itemW - 18) / name.width);
+
+        const lockIco = makeStickerSprite(ICONS.lock, 34, 34, true);
+        lockIco.position.set(itemW / 2, 62);
+
+        const sub = makeText('待解锁', 14, selected ? 0xF5D488 : 0x7F96BC, true);
+        sub.anchor.set(0.5);
+        sub.position.set(itemW / 2, 96);
+        cell.addChild(name, lockIco, sub);
+      } else {
+        // 内嵌顶部状态微标（严格内置于牌框安全区内，绝不凸出边框外！）
+        if (isRumor) {
+          const rw = 44;
+          const rh = 19;
+          const rBg = new PIXI.Graphics()
+            .lineStyle(1, 0xFFE8C4, 0.72)
+            .beginFill(selected ? 0xD64840 : 0xC8423B, 0.96)
+            .drawRoundedRect(10, 9, rw, rh, 9.5)
+            .endFill();
+          const rTxt = makeText('风声', 12, 0xFFF9EC, true);
+          rTxt.anchor.set(0.5);
+          rTxt.position.set(10 + rw / 2, 9 + rh / 2);
+          cell.addChild(rBg, rTxt);
+        }
+
+        if (holding) {
+          const hw = 24;
+          const hh = 19;
+          const hBg = new PIXI.Graphics()
+            .lineStyle(1, 0xFFF4D0, 0.85)
+            .beginFill(0xE8B94B, 1)
+            .drawRoundedRect(itemW - 10 - hw, 9, hw, hh, 9.5)
+            .endFill();
+          const hTxt = makeText('持', 12, 0x1B263B, true);
+          hTxt.anchor.set(0.5);
+          hTxt.position.set(itemW - 10 - hw / 2, 9 + hh / 2);
+          cell.addChild(hBg, hTxt);
+        }
+
+        // 清晰三行核心行情：17px 股名 + 21px 现价 + 15px 高亮涨跌幅
+        const nameCol = selected ? 0x15274B : 0xE6EEFF;
+        const priceCol = selected ? 0x0F1F3E : 0xFFFFFF;
+        const up = chg >= 0;
+        const pctCol = selected
+          ? (up ? COLOR_UP_LIGHTBG : COLOR_DOWN_LIGHTBG)
+          : (up ? COLOR_UP : COLOR_DOWN);
+
+        const hasTopBadge = isRumor || holding;
+        const nameY = hasTopBadge ? 42 : 34;
+        const priceY = hasTopBadge ? 70 : 64;
+        const pctY = hasTopBadge ? 97 : 93;
+
+        const name = makeText(st.name, 17, nameCol, true);
+        name.anchor.set(0.5);
+        name.position.set(itemW / 2, nameY);
+        if (name.width > itemW - 18) name.scale.set((itemW - 18) / name.width);
+
+        const price = makeNumText(`¥${cur.toFixed(1)}`, 21, priceCol);
+        price.anchor.set(0.5);
+        price.position.set(itemW / 2, priceY);
+        if (price.width > itemW - 18) price.scale.set((itemW - 18) / price.width);
+
+        const pct = makeNumText(
+          `${up ? '▲+' : '▼'}${(chg * 100).toFixed(1)}%`,
+          15,
+          pctCol,
+        );
+        pct.anchor.set(0.5);
+        pct.position.set(itemW / 2, pctY);
+        if (pct.width > itemW - 18) pct.scale.set((itemW - 18) / pct.width);
+
+        cell.addChild(name, price, pct);
       }
-
-      if (holding) {
-        const hw = 24;
-        const hh = 19;
-        const hBg = new PIXI.Graphics()
-          .lineStyle(1, 0xFFF4D0, 0.85)
-          .beginFill(0xE8B94B, 1)
-          .drawRoundedRect(itemW - 10 - hw, 9, hw, hh, 9.5)
-          .endFill();
-        const hTxt = makeText('持', 12, 0x1B263B, true);
-        hTxt.anchor.set(0.5);
-        hTxt.position.set(itemW - 10 - hw / 2, 9 + hh / 2);
-        cell.addChild(hBg, hTxt);
-      }
-
-      // 清晰三行核心行情：17px 股名 + 21px 现价 + 15px 高亮涨跌幅
-      const nameCol = selected ? 0x15274B : 0xE6EEFF;
-      const priceCol = selected ? 0x0F1F3E : 0xFFFFFF;
-      const up = chg >= 0;
-      const pctCol = selected
-        ? (up ? COLOR_UP_LIGHTBG : COLOR_DOWN_LIGHTBG)
-        : (up ? COLOR_UP : COLOR_DOWN);
-
-      const hasTopBadge = isRumor || holding;
-      const nameY = hasTopBadge ? 42 : 34;
-      const priceY = hasTopBadge ? 70 : 64;
-      const pctY = hasTopBadge ? 97 : 93;
-
-      const name = makeText(st.name, 17, nameCol, true);
-      name.anchor.set(0.5);
-      name.position.set(itemW / 2, nameY);
-      if (name.width > itemW - 18) name.scale.set((itemW - 18) / name.width);
-
-      const price = makeNumText(`¥${cur.toFixed(1)}`, 21, priceCol);
-      price.anchor.set(0.5);
-      price.position.set(itemW / 2, priceY);
-      if (price.width > itemW - 18) price.scale.set((itemW - 18) / price.width);
-
-      const pct = makeNumText(
-        `${up ? '▲+' : '▼'}${(chg * 100).toFixed(1)}%`,
-        15,
-        pctCol,
-      );
-      pct.anchor.set(0.5);
-      pct.position.set(itemW / 2, pctY);
-      if (pct.width > itemW - 18) pct.scale.set((itemW - 18) / pct.width);
-
-      cell.addChild(name, price, pct);
 
       cell.hitArea = new PIXI.Rectangle(0, -4, itemW, h + 8);
       cell.eventMode = 'static';
       cell.cursor = 'pointer';
       cell.on('pointertap', () => {
-        if (this._selected === st.id) return;
-        AudioManager.play('ui_click');
+        if (this._selected === st.id) {
+          if (!stockOpen) {
+            AudioManager.play('ui_deny');
+            ToastManager.show(st.unlockHint ?? '拓展对应产业后开放该标的操盘');
+          }
+          return;
+        }
+        AudioManager.play(stockOpen ? 'ui_click' : 'ui_deny');
         this._selected = st.id;
         this.rebuild();
       });
@@ -600,18 +672,19 @@ export class StockMarketSheet extends Page {
     });
   }
 
-  /** 下半屏皇室午夜蓝宝石交易终端（发光渐变 K 线 + 持仓盈亏条 + 仓位与做多/做空双主钮） */
+  /** 下半屏皇室午夜蓝宝石交易终端（发光渐变 K 线 + 持仓盈亏条 + 仓位与做多/做空双主钮；未开放标的显示高奢封锁档案） */
   private _buildSapphireTerminal(cabinetTop: number, bottom: number, fullW: number): void {
     const W = Game.logicWidth;
     const save = GameState.save;
     const def: StockDef = STOCKS.find((s) => s.id === this._selected) ?? STOCKS[0];
+    const stockOpen = isStockUnlocked(save, def.id);
     const prices = save.stockPrices[def.id] ?? [def.basePrice, def.basePrice];
     const cur = prices[prices.length - 1];
     const chg = stockLastChangePct(save, def.id);
     const pos = save.stockPositions[def.id];
     const up = chg >= 0;
 
-    // 1. 标的顶栏：左侧 28px 股票大名 + 右侧 30px 现价与涨跌幅
+    // 1. 标的顶栏：左侧 28px 股票大名 + 右侧 30px 现价或锁定态标牌
     const headY = cabinetTop + 34;
     const nameTxt = makeText(def.name, 28, 0xFFF6DF, true);
     nameTxt.anchor.set(0, 0.5);
@@ -620,6 +693,73 @@ export class StockMarketSheet extends Page {
     const codeTxt = makeText(`${def.code} · ${def.sector}`, 16, 0x9CB5DD, true);
     codeTxt.anchor.set(0, 0.5);
     codeTxt.position.set(PAGE_PAD + 4, headY + 30);
+    this._content.addChild(nameTxt, codeTxt);
+
+    if (!stockOpen) {
+      const badgeW = 166;
+      const badgeBg = new PIXI.Graphics()
+        .lineStyle(1.4, 0xDFB870, 0.85)
+        .beginFill(0x162950, 0.94)
+        .drawRoundedRect(W - PAGE_PAD - 4 - badgeW, headY - 14, badgeW, 34, 17)
+        .endFill();
+      const badgeTxt = makeText('✦ 赛道暂未开放', 16, 0xF5D488, true);
+      badgeTxt.anchor.set(0.5);
+      badgeTxt.position.set(W - PAGE_PAD - 4 - badgeW / 2, headY + 3);
+      this._content.addChild(badgeBg, badgeTxt);
+
+      // 居中高奢午夜蓝金封锁面板
+      const centerY = headY + 68 + Math.round((bottom - 30 - (headY + 68)) * 0.46);
+      const panelW = fullW - 36;
+      const panelH = 330;
+      const px = Math.round((W - panelW) / 2);
+      const py = Math.round(centerY - panelH / 2);
+
+      const lockBox = new PIXI.Graphics()
+        .lineStyle(1.8, 0xDFB870, 0.72)
+        .beginFill(0x132447, 0.88)
+        .drawRoundedRect(px, py, panelW, panelH, 24)
+        .endFill()
+        .lineStyle(1.0, 0xF7DFAA, 0.28)
+        .drawRoundedRect(px + 8, py + 8, panelW - 16, panelH - 16, 18);
+
+      const med = new PIXI.Graphics()
+        .beginFill(0x1D3768, 0.82)
+        .drawCircle(W / 2, py + 76, 46)
+        .endFill()
+        .lineStyle(2.0, 0xDFB870, 0.92)
+        .drawCircle(W / 2, py + 76, 40);
+      const lockIco = makeStickerSprite(ICONS.lock, 54, 54, true);
+      lockIco.position.set(W / 2, py + 76);
+
+      const t1 = makeText(`尚未涉足「${def.name}」资本赛道`, 24, 0xFFF6DF, true);
+      t1.anchor.set(0.5);
+      t1.position.set(W / 2, py + 152);
+
+      const t2 = makeText(def.unlockHint ?? '拓展商业版图后解锁该标的操盘权限', 18, 0xB8CEEE, true);
+      t2.anchor.set(0.5);
+      t2.position.set(W / 2, py + 194);
+      if (t2.width > panelW - 48) t2.scale.set((panelW - 48) / t2.width);
+
+      const t3 = makeText('✦ 解锁后同步开启该赛道实时风声与专属密报', 15, 0xF5D488, true);
+      t3.anchor.set(0.5);
+      t3.position.set(W / 2, py + 226);
+
+      const backBtn = this._makeV16CtaButton(
+        340,
+        58,
+        'gold',
+        '✦ 切回已开放标的（苏氏食品）',
+        true,
+        () => {
+          this._selected = 'sushi';
+          this.rebuild();
+        },
+        19,
+      );
+      backBtn.position.set(W / 2, py + 282);
+      this._content.addChild(lockBox, med, lockIco, t1, t2, t3, backBtn);
+      return;
+    }
 
     const priceTxt = makeNumText(`¥${cur.toFixed(2)}`, 30, 0xFFF7E4);
     priceTxt.anchor.set(1, 0.5);
@@ -633,7 +773,7 @@ export class StockMarketSheet extends Page {
     chgTxt.anchor.set(1, 0.5);
     chgTxt.position.set(W - PAGE_PAD - 4, headY + 30);
 
-    this._content.addChild(nameTxt, codeTxt, priceTxt, chgTxt);
+    this._content.addChild(priceTxt, chgTxt);
 
     // 2. 底部交易操控区预算高度，剩余空间全部交给发光行情主图！
     const footerH = 264;

@@ -51,6 +51,7 @@ export function investRoseReady(hero: HeroDef): boolean {
 
 export function heroHasNews(hero: HeroDef): boolean {
   const save = GameState.save;
+  if (effectiveBond(save, hero.id) <= 0) return false;
   const all = [...hero.bondVideos, ...hero.hiddenVideos, ...(hero.endingVideo ? [hero.endingVideo] : [])];
   const fresh = all.some((v) => isVideoUnlocked(save, v) && !save.watched.includes(v));
   return fresh || isVideoAdPending(save, hero.extraVideo) || investRoseReady(hero);

@@ -31,7 +31,7 @@ import {
   makeStickerSprite,
   makeText,
 } from '@/ui/theme';
-import { gameTexture, showFigure } from '@/utils/assets';
+import { applySilhouette, gameTexture, isTextureReady, showFigure, whenTextureReady } from '@/utils/assets';
 import {
   bondVideoCondition,
   endingCondition,
@@ -145,8 +145,12 @@ export class HeroPage extends Page {
   protected layoutBody(top: number, bottom: number): void {
     const hero = heroById(this._id);
     const met = effectiveBond(GameState.save, hero.id) > 0;
+    if (!met && this._tab === 'hidden') {
+      this._tab = 'seen';
+      this.setDarkTheme(false);
+    }
     const mainBottom = bottom - STRIP_H;
-    this._layoutFigure(hero, top, mainBottom);
+    this._layoutFigure(hero, met, top, mainBottom);
     this._layoutInfo(hero, met, top, mainBottom);
     this._layoutAvatars(bottom);
   }
@@ -173,25 +177,32 @@ export class HeroPage extends Page {
     TweenManager.to({ target: this._info, props: { alpha: 1, x: 0 }, duration: 0.24, ease: Ease.easeOutQuad });
   }
 
-  private _layoutFigure(hero: HeroDef, top: number, bottom: number): void {
+  private _layoutFigure(hero: HeroDef, met: boolean, top: number, bottom: number): void {
     const cx = FIG_COL / 2 + 6;
     const figBottom = bottom - 6;
     const figH = bottom - top - 14;
     const dark = this.isDarkTheme;
     const g = this._stage.clear();
     const cy = top + figH * 0.44;
+    const glowCol = met ? hero.accentColor : 0x7E8799;
     for (let i = 8; i > 0; i--) {
-      g.beginFill(hero.accentColor, dark ? 0.04 : 0.028)
+      g.beginFill(glowCol, dark ? 0.04 : 0.028)
         .drawEllipse(cx, cy, (FIG_COL * 0.58 * i) / 8, (figH * 0.48 * i) / 8)
         .endFill();
     }
-    g.lineStyle(2.2, dark ? COLORS.champagne : COLORS.borderGold, 0.78).drawEllipse(cx, figBottom - 4, 124, 22);
-    g.lineStyle(1.2, dark ? COLORS.champagne : COLORS.rose, 0.34).drawEllipse(cx, figBottom - 4, 158, 30);
+    g.lineStyle(2.2, met ? (dark ? COLORS.champagne : COLORS.borderGold) : 0xB8BFC9, 0.78)
+      .drawEllipse(cx, figBottom - 4, 124, 22);
+    g.lineStyle(1.2, met ? (dark ? COLORS.champagne : COLORS.rose) : 0xA8B0BC, 0.34)
+      .drawEllipse(cx, figBottom - 4, 158, 30);
 
     TweenManager.cancelTarget(this._figure);
     this._figure.position.set(cx, figBottom);
     this._figure.tint = 0xffffff;
-    this._figure.alpha = 1;
+    this._figure.filters = null;
+    if (!met) {
+      applySilhouette(this._figure, dark ? 'dark' : 'cool');
+    }
+    this._figure.alpha = met ? 1 : 0.88;
     const infoLeft = FIG_COL + 6;
     showFigure(this._figure, heroFigurePath(hero.id), Game.logicWidth - 8, figH, () => {
       const half = this._figure.width / 2;
@@ -208,6 +219,7 @@ export class HeroPage extends Page {
     for (const c of this._avatars.removeChildren()) c.destroy({ children: true });
     this._dots.clear();
     const W = Game.logicWidth;
+    const save = GameState.save;
     const n = HEROES.length;
     const barW = W - 28;
     const barH = STRIP_H - 12;
@@ -231,6 +243,7 @@ export class HeroPage extends Page {
 
     HEROES.forEach((hero, i) => {
       const selected = hero.id === this._id;
+      const hMet = effectiveBond(save, hero.id) > 0;
       const slot = new PIXI.Container();
       slot.position.set(x, y);
 
@@ -241,15 +254,48 @@ export class HeroPage extends Page {
 
       const r = AVATAR / 2;
       const ring = new PIXI.Graphics();
-      ring.lineStyle(selected ? 3.4 : 2, selected ? COLORS.rose : COLORS.borderGold, selected ? 1 : 0.8);
-      ring.beginFill(COLORS.cardWarm).drawCircle(0, 0, r).endFill();
+      ring.lineStyle(
+        selected ? 3.4 : 2,
+        selected ? COLORS.rose : hMet ? COLORS.borderGold : 0xB8BECA,
+        selected ? 1 : 0.85,
+      );
+      ring.beginFill(hMet ? COLORS.cardWarm : (this.isDarkTheme ? 0x261F31 : 0xE2E6EE)).drawCircle(0, 0, r).endFill();
 
       const face = new PIXI.Sprite();
-      face.anchor.set(0.5);
       const mask = new PIXI.Graphics().beginFill(0xffffff).drawCircle(0, 0, r - 2.5).endFill();
       face.mask = mask;
-      showFigure(face, heroPortraitPath(hero.id), AVATAR - 5, AVATAR - 5);
-      slot.addChild(ring, face, mask);
+
+      if (hMet) {
+        face.anchor.set(0.5);
+        showFigure(face, heroPortraitPath(hero.id), AVATAR - 5, AVATAR - 5);
+        slot.addChild(ring, face, mask);
+      } else {
+        // 未结识男主：用透明立绘上半身裁剪 + 灰色纯剪影 + 优雅问号，彻底杜绝提前曝光五官形象！
+        const figPath = heroFigurePath(hero.id);
+        const fitSil = (): void => {
+          if (face.destroyed) return;
+          const tex = gameTexture(figPath);
+          if (!isTextureReady(tex)) return;
+          face.texture = tex;
+          const sc = ((AVATAR - 4) * 2.55) / tex.height;
+          face.scale.set(sc);
+          face.anchor.set(0.5, 0);
+          face.position.set(0, -r + 4);
+        };
+        applySilhouette(face, this.isDarkTheme ? 'dark' : 'cool');
+        if (isTextureReady(gameTexture(figPath))) fitSil();
+        else whenTextureReady(figPath, fitSil);
+
+        const q = makeText('?', 23, this.isDarkTheme ? 0xE8D2A6 : 0xFFFDF8, true);
+        q.style.dropShadow = true;
+        q.style.dropShadowColor = 0x2F3747;
+        q.style.dropShadowAlpha = 0.65;
+        q.style.dropShadowBlur = 2;
+        q.style.dropShadowDistance = 1;
+        q.anchor.set(0.5);
+        q.position.set(0, 1);
+        slot.addChild(ring, face, mask, q);
+      }
 
       if (selected) slot.scale.set(1.07);
 
@@ -259,7 +305,7 @@ export class HeroPage extends Page {
         .drawCircle(0, 0, 6.5)
         .endFill();
       dot.position.set(r - 4, -r + 5);
-      dot.visible = heroHasNews(hero);
+      dot.visible = hMet && heroHasNews(hero);
       slot.addChild(dot);
       this._dots.set(hero.id, dot);
 
@@ -305,8 +351,8 @@ export class HeroPage extends Page {
     const iw = w - padX * 2;
     let y = top + 16;
 
-    // 1. 姓名 + 贴纸微聊胶囊
-    const name = makeText(hero.name, 40, dark ? COLORS.champagne : COLORS.ink, true);
+    // 1. 姓名 + 贴纸微聊胶囊（未结识时以「？？？」保持神秘感）
+    const name = makeText(met ? hero.name : '？？？', 40, dark ? COLORS.champagne : COLORS.ink, true);
     name.style.letterSpacing = 4;
     name.position.set(ix, y - 2);
     this._info.addChild(name);
@@ -332,10 +378,10 @@ export class HeroPage extends Page {
     }
     y += 50;
 
-    // 2. 身份头衔
+    // 2. 身份头衔（未结识时隐藏具体人设头衔，展示邂逅指引）
     const where = hero.shop ? shopById(hero.shop).name : '主线宿命';
     const sub = makeText(
-      met ? `${hero.title}  ·  ${where}` : `${hero.title}  ·  ${metCondition(hero)}`,
+      met ? `${hero.title}  ·  ${where}` : `神秘合伙人  ·  ${metCondition(hero)}`,
       18,
       dark ? COLORS.textOnGlassSoft : COLORS.inkSoft,
       true,
@@ -386,7 +432,12 @@ export class HeroPage extends Page {
     // 4a. 顶部标题行：星标 + 专属特权名 + 右侧生效等级状态签
     const starG = new PIXI.Graphics();
     drawDiamondStar(starG, 20, 21, 5.5, dark ? COLORS.champagne : 0xC87A19, 0.98);
-    const skillTitle = makeText(`专属特权 · ${hero.skill.name}`, 18, dark ? COLORS.champagne : 0x7A360F, true);
+    const skillTitle = makeText(
+      met ? `专属特权 · ${hero.skill.name}` : '专属特权 · 邂逅揭晓',
+      18,
+      dark ? COLORS.champagne : 0x7A360F,
+      true,
+    );
     skillTitle.anchor.set(0, 0.5);
     skillTitle.position.set(34, 21);
 
@@ -569,6 +620,11 @@ export class HeroPage extends Page {
       tab.cursor = 'pointer';
       tab.on('pointertap', () => {
         if (this._tab === id) return;
+        if (id === 'hidden' && effectiveBond(save, hero.id) <= 0) {
+          AudioManager.play('ui_deny');
+          ToastManager.show(`${metCondition(hero)}，即可解锁「她看不见的」暗面档案`);
+          return;
+        }
         AudioManager.play('ui_click');
         this._tab = id;
         this.setDarkTheme(id === 'hidden');

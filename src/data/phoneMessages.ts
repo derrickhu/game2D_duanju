@@ -178,7 +178,7 @@ export const MOMENT_POSTS: readonly MomentPostDef[] = [
     ],
   },
   {
-    id: 'm_ch4', author: '沈砚', roleTag: '红圈合伙人', heroId: 'shenyan', minChapter: 4,
+    id: 'm_ch4', author: '沈砚', roleTag: '红圈合伙人', heroId: 'shenyan', minChapter: 4, minBond: 1,
     content: '执业八年最干脆的一场胜诉。原配方归位，侵权方全渠道致歉。恭喜委托人苏总。',
     location: '云城中级人民法院',
     comments: [
@@ -196,7 +196,7 @@ export const MOMENT_POSTS: readonly MomentPostDef[] = [
     ],
   },
   {
-    id: 'm_ch8', author: '霍霆琛', roleTag: '霍氏掌门人', heroId: 'huotingchen', minChapter: 8,
+    id: 'm_ch8', author: '霍霆琛', roleTag: '霍氏掌门人', heroId: 'huotingchen', minChapter: 8, minBond: 1,
     content: '商场上唯一赢过我的对手，也是我此生唯一想并肩的人。祝贺敲钟，云城首富苏晚女士。👑',
     location: '云城证券交易所',
     comments: [

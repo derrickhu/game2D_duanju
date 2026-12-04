@@ -13,6 +13,35 @@
 <body>
   <!-- 在仓库根目录运行 python3 -m http.server 8765，浏览器打开 http://localhost:8765/tools/preview.html -->
   <canvas width="375" height="667"></canvas>
+  <script>
+    (function () {
+      var params = new URLSearchParams(location.search);
+      if (params.get('preset') === 'mid_unlock') {
+        var now = Date.now();
+        var preset = {
+          version: 1,
+          money: 2000000,
+          netWorth: 500000,
+          roses: 42,
+          skillLevel: 12,
+          shops: { stall: 12, dessert: 3 },
+          staff: { abei: 5, linqi: 3 },
+          bonds: { luyu: 3 },
+          outfit: 'shirt',
+          watched: ['ch00', 'ch01_s01', 'ch01_s02', 'ch01_s03', 'ch01_s04'],
+          clearedBattles: [1],
+          tutorialStep: 99,
+          completedGuides: ['core_loop', 'guide_lab', 'guide_battle', 'guide_dispatch', 'guide_stock'],
+          unlockedFeatures: ['nav_shop', 'nav_hero', 'side_phone', 'nav_staff', 'side_lab', 'side_welfare', 'buy_mode', 'nav_wardrobe', 'street_event', 'side_dispatch', 'side_stock'],
+          stockRumorId: 'rm_sushi_loan_fail',
+          stockPositions: {},
+          insiderTokens: 5,
+          lastSavedAt: now
+        };
+        localStorage.setItem('duanju_save', JSON.stringify(preset));
+      }
+    })();
+  </script>
   <script src="/.bundle/game-bundle.js"></script>
 </body>
 </html>
