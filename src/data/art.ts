@@ -403,9 +403,14 @@ export function heroPortraitPath(id: HeroId): string {
   return `subpkg_images/portrait_${id}.jpg`;
 }
 
-/** v13/v14 爆品研发室：全幅阳光高定工坊场景 + 神秘鎏金餐盖 + 外婆秘方手札 + 18款食材与20款成品插画 */
+/** v13/v14 爆品研发室：全幅阳光高定工坊场景 + 深胡桃金丝绒底柜 + 3D 精绘瓷金托盘与卡槽 + 18款食材与20款成品插画 */
 export const RECIPE_LAB_ASSETS = {
   atelierBg: 'subpkg_images/scene_lab_atelier.jpg',
+  cabinetBg: 'subpkg_images/scene_lab_cabinet_bg.jpg',
+  slotIdle: 'subpkg_images/scene_lab_slot_idle.png',
+  slotActive: 'subpkg_images/scene_lab_slot_active.png',
+  tileIdle: 'subpkg_images/scene_lab_tile_idle.png',
+  tileActive: 'subpkg_images/scene_lab_tile_active.png',
   stageBg: 'subpkg_images/v13_lab_stage_bg.jpg',
   mysteryCloche: 'subpkg_images/v13_prod_mystery.png',
   notebook: 'subpkg_images/v13_ico_notebook.png',
@@ -474,6 +479,11 @@ export function recipeIconPath(comboKey: string): string {
 
 export const ALL_RECIPE_LAB_TEXTURES: readonly string[] = [
   RECIPE_LAB_ASSETS.atelierBg,
+  RECIPE_LAB_ASSETS.cabinetBg,
+  RECIPE_LAB_ASSETS.slotIdle,
+  RECIPE_LAB_ASSETS.slotActive,
+  RECIPE_LAB_ASSETS.tileIdle,
+  RECIPE_LAB_ASSETS.tileActive,
   RECIPE_LAB_ASSETS.stageBg,
   RECIPE_LAB_ASSETS.mysteryCloche,
   RECIPE_LAB_ASSETS.notebook,
