@@ -192,26 +192,28 @@ export class RecipeLabSheet extends Page {
     this._codexWrap.visible = this._tab === 'codex';
 
     const bodyH = bottom - top;
-    const heroH = Math.max(496, Math.min(604, Math.round(bodyH * 0.435)));
+    const heroH = Math.max(492, Math.min(610, Math.round(bodyH * 0.435)));
     const cabinetTop = top + heroH;
 
-    this._buildLayeredBackdrop(top, cabinetTop);
+    const marble = this._buildLayeredBackdrop(top, cabinetTop);
 
     if (this._tab === 'craft') {
-      this._buildCraftExperience(top, cabinetTop, bottom);
+      this._buildCraftExperience(top, cabinetTop, bottom, marble);
     } else {
       this._buildCodexGallery(top, bottom);
     }
   }
 
-  /** 上明下深强分层背景：上=阳光法式大理石实景；下=深可可丝绒雕金珠宝柜 */
-  private _buildLayeredBackdrop(top: number, cabinetTop: number): void {
+  /** 上明下深强分层背景：上=阳光法式大理石实景；下=纯净深可可丝绒柜 + 全游统一 2D 纤细双金线星芒边 */
+  private _buildLayeredBackdrop(
+    top: number,
+    cabinetTop: number,
+  ): { marbleBackY: number; marbleFrontY: number } {
     for (const c of this._sceneBackdrop.removeChildren()) c.destroy({ children: true });
     const W = Game.logicWidth;
     const H = Game.logicHeight;
 
     if (this._tab !== 'craft') {
-      // 图鉴页：深暖可可顶栏 + 温润香槟羊皮纸画廊底（强对比不发白）
       const bg = new PIXI.Sprite(verticalGradientTexture(0xF6E8D0, 0xEFE0C6, 0xE6D3B3, 128));
       bg.width = W;
       bg.height = H;
@@ -220,20 +222,28 @@ export class RecipeLabSheet extends Page {
       topBand.height = top + 124;
       const goldTrim = new PIXI.Graphics()
         .beginFill(0xDFB668, 1)
-        .drawRect(0, top + 122, W, 3)
+        .drawRect(0, top + 122, W, 2.5)
         .endFill();
       this._sceneBackdrop.addChild(bg, topBand, goldTrim);
-      return;
+      return { marbleBackY: cabinetTop - 160, marbleFrontY: cabinetTop - 20 };
     }
 
-    // 1. 下半屏深烘焙可可底兜底
+    // 1. 下半屏深烘焙可可兜底
     const darkBase = new PIXI.Graphics()
       .beginFill(0x1E110D, 1)
       .drawRect(0, 0, W, H)
       .endFill();
     this._sceneBackdrop.addChild(darkBase);
 
-    // 2. 上半屏阳光大理石工坊实景（精准铺到 cabinetTop + 8）
+    // 2. 上半屏阳光大理石工坊实景（scene_lab_atelier.jpg 为 750×760：大理石台面后沿 y=562、前沿 y=722、台唇底 y=756）
+    const SRC_W = 750;
+    const SRC_H = 760;
+    const targetBottom = cabinetTop + 14;
+    const artScale = Math.max(W / SRC_W, targetBottom / SRC_H);
+    const artY = Math.min(0, targetBottom - SRC_H * artScale);
+    const marbleBackY = Math.round(artY + 562 * artScale);
+    const marbleFrontY = Math.min(cabinetTop - 8, Math.round(artY + 722 * artScale));
+
     const artSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
     const applyAtelier = (): void => {
       if (artSprite.destroyed) return;
@@ -242,11 +252,10 @@ export class RecipeLabSheet extends Page {
       const tex = isTextureReady(primary) ? primary : isTextureReady(fallback) ? fallback : null;
       if (!tex) return;
       artSprite.texture = tex;
-      const targetBottom = cabinetTop + 14;
-      const scale = Math.max(W / tex.width, targetBottom / tex.height);
-      artSprite.scale.set(scale);
-      artSprite.x = (W - tex.width * scale) / 2;
-      artSprite.y = Math.min(0, targetBottom - tex.height * scale);
+      const s = Math.max(W / tex.width, targetBottom / tex.height);
+      artSprite.scale.set(s);
+      artSprite.x = (W - tex.width * s) / 2;
+      artSprite.y = Math.min(0, targetBottom - tex.height * s);
     };
     applyAtelier();
     whenTextureReady(RECIPE_LAB_ASSETS.atelierBg, applyAtelier);
@@ -256,34 +265,63 @@ export class RecipeLabSheet extends Page {
     // 3. 顶部轻柔暖金薄雾，保证顶栏标题清晰通透
     const topMist = new PIXI.Sprite(verticalGradientTexture(0xFFFDF8, 0xFFF9EE, 0xFFF9EE, 64));
     topMist.width = W;
-    topMist.height = top + 28;
-    topMist.alpha = 0.48;
+    topMist.height = top + 26;
+    topMist.alpha = 0.46;
     this._sceneBackdrop.addChild(topMist);
 
-    // 4. 下半屏深可可丝绒雕金珠宝展示柜（自带顶部 3D 香槟雕金卷草横梁！）
-    const cabinetShadow = new PIXI.Graphics()
-      .beginFill(0x1A0D08, 0.34)
-      .drawRect(0, cabinetTop - 10, W, 16)
+    // 4. 下半屏纯净深可可丝绒展示柜（圆角轻浮 + 全游统一 2D 纤细双金线与 ✦ 四角星芒装饰，彻底去掉厚重巴洛克浮雕！）
+    const cabH = H - cabinetTop + 36;
+    const cabShadow = new PIXI.Graphics()
+      .beginFill(0x1A0D08, 0.24)
+      .drawRoundedRect(0, cabinetTop - 6, W, cabH, 30)
       .endFill();
-    this._sceneBackdrop.addChild(cabinetShadow);
+    const cabMask = new PIXI.Graphics()
+      .beginFill(0xFFFFFF, 1)
+      .drawRoundedRect(0, cabinetTop, W, cabH, 28)
+      .endFill();
+    const cabFallback = new PIXI.Sprite(verticalGradientTexture(0x3D251C, 0x291712, 0x1B0F0C, 96));
+    cabFallback.position.set(0, cabinetTop);
+    cabFallback.width = W;
+    cabFallback.height = cabH;
+    cabFallback.mask = cabMask;
 
     const cabSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    cabSprite.mask = cabMask;
     const applyCabinet = (): void => {
       if (cabSprite.destroyed) return;
       const tex = gameTexture(RECIPE_LAB_ASSETS.cabinetBg);
       if (!isTextureReady(tex)) return;
       cabSprite.texture = tex;
-      const s = W / tex.width;
-      cabSprite.scale.set(s, Math.max(s, (H - cabinetTop + 8) / tex.height));
       cabSprite.position.set(0, cabinetTop);
+      cabSprite.width = W;
+      cabSprite.height = cabH;
     };
     applyCabinet();
     whenTextureReady(RECIPE_LAB_ASSETS.cabinetBg, applyCabinet);
-    this._sceneBackdrop.addChild(cabSprite);
+
+    // 全游统一纤细香槟双金线 + 居中 ✦ 精致星芒（2D 平面杂志风，绝不拉伸变形！）
+    const trim = new PIXI.Graphics();
+    trim.lineStyle(2.2, 0xDFB870, 0.96)
+      .drawRoundedRect(1, cabinetTop + 1, W - 2, cabH, 28);
+    trim.lineStyle(1.0, 0xF7DFAA, 0.38)
+      .drawRoundedRect(9, cabinetTop + 9, W - 18, cabH - 12, 22);
+    // 顶部正中央纤细金星徽（稳稳嵌于双金线夹层，绝不突兀凸出！）
+    const starY = cabinetTop + 9;
+    drawDiamondStar(trim, W / 2, starY, 6.5, 0xF5D488, 0.95);
+    drawDiamondStar(trim, W / 2 - 20, starY, 3.6, 0xDFB870, 0.8);
+    drawDiamondStar(trim, W / 2 + 20, starY, 3.6, 0xDFB870, 0.8);
+
+    this._sceneBackdrop.addChild(cabShadow, cabMask, cabFallback, cabSprite, trim);
+    return { marbleBackY, marbleFrontY };
   }
 
-  /** ==================== 研发调配台（上明下深 + 全 3D 精绘组件） ==================== */
-  private _buildCraftExperience(top: number, cabinetTop: number, bottom: number): void {
+  /** ==================== 研发调配台（上明下深 + 精确对齐大理石台面） ==================== */
+  private _buildCraftExperience(
+    top: number,
+    cabinetTop: number,
+    bottom: number,
+    marble: { marbleBackY: number; marbleFrontY: number },
+  ): void {
     for (const c of this._craftWrap.removeChildren()) c.destroy({ children: true });
     const W = Game.logicWidth;
     const save = GameState.save;
@@ -291,20 +329,20 @@ export class RecipeLabSheet extends Page {
     // 1. 顶部 3 枚 v16 3D 金属镶钻浮角胶囊
     this._buildLuxuryCornerPills(top);
 
-    // 2. 阳光展台视觉 C 位：超大悬浮成品 / 鎏金餐盖 + 大字标题与核心收益（保证与下方托盘间 ≥26px 清爽留白！）
-    const heroZoneTop = top + 48;
-    const pedRowY = cabinetTop - 72;
-    const pedTopSafeY = pedRowY - 82;
-    const heroCenterY = heroZoneTop + Math.round((pedTopSafeY - 78 - heroZoneTop) * 0.46);
-    this._buildHeroCenterpiece(W / 2, heroCenterY, pedTopSafeY - 12);
+    // 2. 阳光窗景视觉 C 位：稳稳悬于大理石台面后沿上方（绝不与台面三槽互相碰撞！）
+    const heroZoneTop = top + 50;
+    const heroZoneBottom = marble.marbleBackY - 8;
+    const heroCenterY = heroZoneTop + Math.round((heroZoneBottom - 70 - heroZoneTop) * 0.46);
+    this._buildHeroCenterpiece(W / 2, heroCenterY, heroZoneBottom);
 
-    // 3. 大理石台面三枚 3D 精绘瓷金/玫瑰金托盘槽（彻底替代代码 drawCircle！）
+    // 3. 大理石台面三枚 3D 瓷金托盘槽：数学精准垂直居中于 [marbleBackY .. marbleFrontY] 大理石台面内！
+    const pedRowY = Math.round((marble.marbleBackY + marble.marbleFrontY) * 0.5);
     const pedXs = [154, W / 2, W - 154];
     this._buildSculptedPedestals(pedXs, pedRowY);
 
-    // 4. 珠宝柜顶部：亮香槟大标题 + 一行清晰秘方线索 + 一键填秘方（避让顶部 62px 3D 雕金卷草横梁！）
+    // 4. 珠宝柜顶部：亮香槟大标题 + 清晰秘方线索 + 一键填秘方（纤细双金线下 24px 舒展起排，任何机型绝不裁字！）
     const nextSig = this._pickGuidedSignature();
-    const headerTop = cabinetTop + 68;
+    const headerTop = cabinetTop + 22;
     const headerH = this._buildCabinetHeader(headerTop, nextSig);
 
     // 5. 珠宝柜主体：3×2 全 3D 精绘瓷金/玫瑰金浮雕展示框（放在深可可丝绒上，立体感炸裂！）
@@ -613,13 +651,13 @@ export class RecipeLabSheet extends Page {
       const cx = xs[idx];
 
       const ped = new PIXI.Container();
-      ped.position.set(cx, centerY + (on ? -5 : 0));
+      ped.position.set(cx, centerY + (on ? -3 : 0));
 
-      const dishSz = on ? 114 : 100;
+      const dishSz = on ? 106 : 94;
       // 轻柔大理石桌面接触投影
       const sh = new PIXI.Graphics()
         .beginFill(0x5E4125, on ? 0.22 : 0.14)
-        .drawEllipse(0, dishSz * 0.42, dishSz * 0.36, 9)
+        .drawEllipse(0, dishSz * 0.42, dishSz * 0.36, 8)
         .endFill();
 
       // 3D 精绘瓷金/玫瑰金镶钻圆托盘！
@@ -629,27 +667,27 @@ export class RecipeLabSheet extends Page {
         dishSz,
         true,
       );
-      dishArt.position.set(0, -4);
+      dishArt.position.set(0, -2);
 
-      const icoSz = on ? 70 : 62;
+      const icoSz = on ? 66 : 58;
       const ico = makeStickerSprite(ingredientIconPath(def.id), icoSz, icoSz, true);
-      ico.position.set(0, -4);
+      ico.position.set(0, -2);
 
-      // 清晰精炼的步骤文字（无丑方块！）+ 清晰食材大名
+      // 清晰精炼的步骤文字（无丑方块！）+ 清晰食材大名（全部稳稳居中在大理石台面带内！）
       const stepTxt = makeText(
         `${slot.num}${slot.short}`,
-        16,
+        15,
         on ? COLORS.roseDeep : COLORS.goldDeep,
         true,
       );
       this._addLightHalo(stepTxt);
       stepTxt.anchor.set(0.5);
-      stepTxt.position.set(0, -dishSz * 0.5 - 4);
+      stepTxt.position.set(0, -dishSz * 0.5 - 6);
 
       const nameTxt = makeText(def.name, 17, on ? COLORS.roseDeep : COLORS.ink, true);
       this._addLightHalo(nameTxt);
       nameTxt.anchor.set(0.5);
-      nameTxt.position.set(0, dishSz * 0.5 + 6);
+      nameTxt.position.set(0, dishSz * 0.5 + 8);
       if (nameTxt.width > 164) nameTxt.scale.set(164 / nameTxt.width);
 
       ped.addChild(sh, dishArt, ico, stepTxt, nameTxt);
