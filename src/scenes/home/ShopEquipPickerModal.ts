@@ -47,6 +47,7 @@ const GRADE_BG: Readonly<Record<RecipeGrade, number>> = {
 };
 
 type PickerMode =
+  | { kind: 'shopOverview'; onGoCraft?: () => void }
   | { kind: 'shopForRecipe'; comboKey: string }
   | { kind: 'recipeForShop'; shopId: ShopId; onGoCraft?: () => void };
 
@@ -65,6 +66,16 @@ class ShopEquipPickerModalView extends PIXI.Container {
     this._card.eventMode = 'static';
     this.addChild(this._dim, this._card);
     OverlayManager.container.addChild(this);
+  }
+
+  openShopOverview(onGoCraft?: () => void): void {
+    const openShops = SHOPS.filter((s) => (GameState.save.shops[s.id] ?? 0) > 0);
+    if (openShops.length === 1) {
+      this.pickRecipeForShop(openShops[0].id, onGoCraft);
+      return;
+    }
+    this._mode = { kind: 'shopOverview', onGoCraft };
+    this._open();
   }
 
   pickShopForRecipe(comboKey: string): void {
@@ -120,16 +131,24 @@ class ShopEquipPickerModalView extends PIXI.Container {
     for (const c of this._card.removeChildren()) c.destroy({ children: true });
 
     const cw = 684;
-    const ch = Math.min(1020, H - Game.safeTop - Game.safeBottom - 80);
+    const maxCh = Math.min(1020, H - Game.safeTop - Game.safeBottom - 80);
+    let ch = maxCh;
+    if (mode.kind === 'shopOverview') {
+      const openCount = SHOPS.filter((s) => (GameState.save.shops[s.id] ?? 0) > 0).length;
+      const rows = Math.max(1, Math.ceil(openCount / 2));
+      ch = Math.min(maxCh, Math.max(368, 134 + rows * 212 + 16));
+    }
     this._card.position.set(W / 2, H / 2 + 8);
 
     const panel = makeOrnatePanel(cw, ch);
     panel.position.set(-cw / 2, -ch / 2);
     this._card.addChild(panel);
 
-    const headerTitle = mode.kind === 'shopForRecipe'
-      ? '选择门店 · 镇店主打 / 贵宾茶歇'
-      : shopRecipeSlotMeta(mode.shopId).pickerHeader;
+    const headerTitle = mode.kind === 'shopOverview'
+      ? '门店招牌 · 一键选菜上架'
+      : mode.kind === 'shopForRecipe'
+        ? '选择门店 · 上架镇店爆品'
+        : shopRecipeSlotMeta(mode.shopId).pickerHeader;
     const ribbon = makeRibbonHeader(headerTitle, cw - 80);
     ribbon.position.set(0, -ch / 2 + 12);
     this._card.addChild(ribbon);
@@ -147,11 +166,109 @@ class ShopEquipPickerModalView extends PIXI.Container {
     closeBtn.on('pointertap', () => this.close());
     this._card.addChild(closeBtn);
 
-    if (mode.kind === 'shopForRecipe') {
+    if (mode.kind === 'shopOverview') {
+      this._buildShopOverview(cw, ch, mode.onGoCraft);
+    } else if (mode.kind === 'shopForRecipe') {
       this._buildShopGridForRecipe(mode.comboKey, cw, ch);
     } else {
       this._buildRecipeShelfForShop(mode.shopId, cw, ch, mode.onGoCraft);
     }
+  }
+
+  /** 极简门店供应总览：替代原先常驻占屏的顶部「产业供应」杂乱条，点哪家店直接选菜 */
+  private _buildShopOverview(cw: number, ch: number, onGoCraft?: () => void): void {
+    const save = GameState.save;
+    const openShops = SHOPS.filter((s) => (save.shops[s.id] ?? 0) > 0);
+    const innerW = cw - 56;
+    const listTop = -ch / 2 + 96;
+    const listH = ch / 2 - 28 - listTop;
+
+    this._scroll.position.set(-innerW / 2, listTop);
+    this._scroll.setViewport(innerW, Math.max(200, listH));
+    this._card.addChild(this._scroll);
+
+    if (openShops.length === 0) {
+      const tip = makeText('先在「产业」开启第一家门店，再来这里安排镇店招牌！', 21, COLORS.inkSoft, true);
+      tip.style.wordWrap = true;
+      tip.style.wordWrapWidth = innerW - 60;
+      tip.style.align = 'center';
+      tip.anchor.set(0.5, 0);
+      tip.position.set(innerW / 2, 110);
+      this._scroll.content.addChild(tip);
+      this._scroll.setContentHeight(240);
+      return;
+    }
+
+    const gap = 16;
+    const cardW = Math.floor((innerW - gap) / 2);
+    const cardH = 196;
+
+    openShops.forEach((shop, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const sLv = save.shops[shop.id] ?? 0;
+      const eqKey = save.equippedRecipes?.[shop.id] ?? null;
+      const eqLv = eqKey ? (save.discoveredRecipes?.[eqKey] ?? 0) : 0;
+      const eqRec = eqKey && eqLv > 0 ? resolveRecipe(eqKey, eqLv) : null;
+
+      const cell = new PIXI.Container();
+      cell.position.set(col * (cardW + gap), row * (cardH + gap));
+      cell.addChild(
+        new PIXI.Graphics()
+          .lineStyle(eqRec ? 1.5 : 2.2, eqRec ? 0xE7CFA4 : COLORS.rose, 1)
+          .beginFill(eqRec ? 0xFFFDF9 : 0xFFF4EF, 1)
+          .drawRoundedRect(0, 0, cardW, cardH, 24)
+          .endFill(),
+      );
+
+      const sIco = makeStickerSprite(SHOP_ICONS[shop.id], 68, 68, true);
+      sIco.position.set(48, 48);
+      const sName = makeText(shop.name, 22, COLORS.ink, true);
+      sName.position.set(90, 20);
+      const inc = shopIncomeIn(save, shop.id, sLv);
+      const incTxt = makeNumText(`¥${formatMoney(inc)}/秒`, 17, COLORS.mint);
+      incTxt.position.set(90, 52);
+      cell.addChild(sIco, sName, incTxt);
+
+      if (eqRec) {
+        const dBg = new PIXI.Graphics()
+          .beginFill(0xFAF0E0, 0.92)
+          .drawRoundedRect(14, 102, cardW - 28, 76, 18)
+          .endFill();
+        const dIco = makeStickerSprite(recipeIconPath(eqRec.comboKey), 56, 56, true);
+        dIco.position.set(48, 140);
+        const dName = makeText(eqRec.name, 18, COLORS.ink, true);
+        dName.position.set(84, 114);
+        if (dName.width > cardW - 110) dName.scale.set((cardW - 110) / dName.width);
+        const dHint = makeText(`Lv.${eqRec.level} · 点击更换`, 15, COLORS.goldDeep, true);
+        dHint.position.set(84, 144);
+        cell.addChild(dBg, dIco, dName, dHint);
+      } else {
+        const cta = new PIXI.Graphics()
+          .beginFill(COLORS.rose, 1)
+          .drawRoundedRect(18, 114, cardW - 36, 54, 27)
+          .endFill();
+        const ctaTxt = makeText('+ 选菜上架 (+15%客单)', 17, 0xFFFFFF, true);
+        ctaTxt.anchor.set(0.5);
+        ctaTxt.position.set(cardW / 2, 141);
+        if (ctaTxt.width > cardW - 56) ctaTxt.scale.set((cardW - 56) / ctaTxt.width);
+        cell.addChild(cta, ctaTxt);
+      }
+
+      cell.hitArea = new PIXI.Rectangle(0, 0, cardW, cardH);
+      cell.eventMode = 'static';
+      cell.cursor = 'pointer';
+      cell.on('pointertap', () => {
+        if (this._scroll.dragging) return;
+        AudioManager.play('ui_click');
+        this._mode = { kind: 'recipeForShop', shopId: shop.id, onGoCraft };
+        this.relayout();
+      });
+      this._scroll.content.addChild(cell);
+    });
+
+    const totalRows = Math.ceil(openShops.length / 2);
+    this._scroll.setContentHeight(totalRows * (cardH + gap) + 12);
   }
 
   private _simulateShopIncomeWithRecipe(shopId: ShopId, comboKey: string | null): number {

@@ -403,8 +403,9 @@ export function heroPortraitPath(id: HeroId): string {
   return `subpkg_images/portrait_${id}.jpg`;
 }
 
-/** v13 爆品研发室：高定调配台背景 + 神秘鎏金餐盖 + 外婆秘方手札 + 18款食材与20款成品插画 */
+/** v13/v14 爆品研发室：全幅阳光高定工坊场景 + 神秘鎏金餐盖 + 外婆秘方手札 + 18款食材与20款成品插画 */
 export const RECIPE_LAB_ASSETS = {
+  atelierBg: 'subpkg_images/scene_lab_atelier.jpg',
   stageBg: 'subpkg_images/v13_lab_stage_bg.jpg',
   mysteryCloche: 'subpkg_images/v13_prod_mystery.png',
   notebook: 'subpkg_images/v13_ico_notebook.png',
@@ -472,6 +473,7 @@ export function recipeIconPath(comboKey: string): string {
 }
 
 export const ALL_RECIPE_LAB_TEXTURES: readonly string[] = [
+  RECIPE_LAB_ASSETS.atelierBg,
   RECIPE_LAB_ASSETS.stageBg,
   RECIPE_LAB_ASSETS.mysteryCloche,
   RECIPE_LAB_ASSETS.notebook,

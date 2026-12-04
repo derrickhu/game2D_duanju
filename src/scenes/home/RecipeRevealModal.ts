@@ -1,6 +1,6 @@
 /**
- * 爆品研发出炉 / 精进专属视觉揭晓弹窗（`RecipeRevealModal`）：
- * 彻底替代纯文字弹窗，以高定丝缎雕花盘 + 旋转金芒光晕 + 超大成品插画 + 食材配方链 + 镇店徽章呈现仪式感。
+ * 爆品研发出炉 / 精进视觉揭晓弹窗（`RecipeRevealModal` · v14 极简高定画报版）：
+ * 彻底告别层层套娃边框与机械拼接小字，聚焦「超大成品插画 + 品阶大名 + 一眼看清的核心大数字 + 一行收获提示 + 1主1次按钮」。
  */
 import * as PIXI from 'pixi.js';
 import {
@@ -10,7 +10,7 @@ import {
   recipeIconPath,
 } from '@/data/art';
 import type { RecipeGrade } from '@/data/recipes';
-import { shopById, shopRecipeSlotMeta, type ShopId } from '@/data/world';
+import { shopById, type ShopId } from '@/data/world';
 import { AudioManager } from '@/core/AudioManager';
 import { Game } from '@/core/Game';
 import { OverlayManager } from '@/core/OverlayManager';
@@ -20,11 +20,9 @@ import { Button } from '@/ui/Button';
 import { drawDiamondStar } from '@/ui/EditorialIcons';
 import {
   COLORS,
-  drawCreamCard,
   makeDisplayText,
   makeNumText,
   makeOrnatePanel,
-  makeRibbonHeader,
   makeStickerSprite,
   makeText,
 } from '@/ui/theme';
@@ -37,15 +35,14 @@ export interface RecipeRevealOptions {
   autoShopId: ShopId | null;
 }
 
-const GRADE_BADGE: Readonly<Record<RecipeGrade, { label: string; bg: number; border: number }>> = {
-  SS: { label: 'SS · 传世秘方', bg: 0xC64435, border: 0xF7D78A },
-  S: { label: 'S · 招牌爆品', bg: 0xD88F24, border: 0xFFF0BE },
-  A: { label: 'A · 匠心单品', bg: 0xDC6E4D, border: 0xFFE3D3 },
-  B: { label: 'B · 试制甜点', bg: 0x3A9660, border: 0xCFF2DC },
+const GRADE_STYLE: Readonly<Record<RecipeGrade, { label: string; bg: number; stroke: number }>> = {
+  SS: { label: 'SS 传世', bg: 0xC64435, stroke: 0x6A1E15 },
+  S: { label: 'S 招牌', bg: 0xD88F24, stroke: 0x7A490D },
+  A: { label: 'A 匠心', bg: 0xDC6E4D, stroke: 0x7B321D },
+  B: { label: 'B 试制', bg: 0x3A9660, stroke: 0x1D5836 },
 };
 
-const CARD_W = 648;
-const CARD_H = 796;
+const CARD_W = 620;
 
 class RecipeRevealModalView extends PIXI.Container {
   private readonly _dim = new PIXI.Graphics();
@@ -55,7 +52,7 @@ class RecipeRevealModalView extends PIXI.Container {
   private _resolve: ((goCodex: boolean) => void) | null = null;
   private _opts: RecipeRevealOptions | null = null;
   private readonly _tickFn = (dt: number): void => {
-    this._rays.rotation += 0.25 * (dt / 60);
+    this._rays.rotation += 0.22 * (dt / 60);
   };
 
   constructor() {
@@ -83,12 +80,12 @@ class RecipeRevealModalView extends PIXI.Container {
     TweenManager.cancelTarget(this._card.scale);
     TweenManager.cancelTarget(this._dishWrap.scale);
     this.alpha = 0;
-    this._card.scale.set(0.9);
-    this._dishWrap.scale.set(0.55);
+    this._card.scale.set(0.92);
+    this._dishWrap.scale.set(0.58);
 
     TweenManager.to({ target: this, props: { alpha: 1 }, duration: 0.18, ease: Ease.easeOutQuad });
-    TweenManager.to({ target: this._card.scale, props: { x: 1, y: 1 }, duration: 0.28, ease: Ease.easeOutBack });
-    TweenManager.to({ target: this._dishWrap.scale, props: { x: 1, y: 1 }, duration: 0.42, ease: Ease.easeOutBack });
+    TweenManager.to({ target: this._card.scale, props: { x: 1, y: 1 }, duration: 0.26, ease: Ease.easeOutBack });
+    TweenManager.to({ target: this._dishWrap.scale, props: { x: 1, y: 1 }, duration: 0.40, ease: Ease.easeOutBack });
 
     return new Promise((resolve) => {
       this._resolve = resolve;
@@ -100,13 +97,14 @@ class RecipeRevealModalView extends PIXI.Container {
     if (!opts) return;
     const W = Game.logicWidth;
     const H = Game.logicHeight;
+    const r = opts.recipe;
+    const hasQuote = r.isSignature && Boolean(r.desc);
+    const cardH = hasQuote ? 768 : 720;
 
     this._dim.clear()
-      .beginFill(COLORS.mask, 0.56)
+      .beginFill(COLORS.mask, 0.58)
       .drawRect(0, 0, W, H)
       .endFill();
-    this._dim.beginFill(0xFFE9A8, 0.24).drawCircle(92, H * 0.24, 28).endFill();
-    this._dim.beginFill(0xFFE9A8, 0.16).drawCircle(W - 84, H * 0.76, 34).endFill();
 
     for (const c of this._card.removeChildren()) {
       if (c !== this._rays && c !== this._dishWrap) c.destroy({ children: true });
@@ -115,218 +113,200 @@ class RecipeRevealModalView extends PIXI.Container {
 
     this._card.position.set(W / 2, H / 2);
 
-    const panel = makeOrnatePanel(CARD_W, CARD_H);
-    panel.position.set(-CARD_W / 2, -CARD_H / 2);
+    // 1. 单一温润雕金白瓷主卡（内部彻底零套娃！）
+    const panel = makeOrnatePanel(CARD_W, cardH);
+    panel.position.set(-CARD_W / 2, -cardH / 2);
     this._card.addChild(panel);
 
-    const r = opts.recipe;
-    const headerTitle = opts.isNew ? '研发出炉 · 镇店新品' : `配方精进 · 跃升 Lv.${r.level}`;
-    const ribbon = makeRibbonHeader(headerTitle, CARD_W - 60);
-    ribbon.position.set(0, -CARD_H / 2 + 12);
-    this._card.addChild(ribbon);
+    // 2. 顶部极简星芒标题（无厚重横幅挤压）
+    const topY = -cardH / 2 + 52;
+    const headerTitle = opts.isNew
+      ? (r.isSignature ? '破译传世秘方' : '新品研发出炉')
+      : `配方精进 · Lv.${r.level}`;
+    const titleTxt = makeText(headerTitle, 25, COLORS.goldDeep, true);
+    titleTxt.style.letterSpacing = 3;
+    titleTxt.anchor.set(0.5);
+    titleTxt.position.set(0, topY);
+    const deco = new PIXI.Graphics();
+    drawDiamondStar(deco, -titleTxt.width / 2 - 22, topY, 6, COLORS.gold, 0.95);
+    drawDiamondStar(deco, titleTxt.width / 2 + 22, topY, 6, COLORS.gold, 0.95);
+    this._card.addChild(deco, titleTxt);
 
-    // 1. 中心发光旋转金芒 + 白瓷雕金展示圆盘 + 超大成品插画
-    const stageCenterY = -CARD_H / 2 + 216;
-    this._drawSunburst(this._rays, 152, r.grade === 'SS' ? 0xFFCF70 : 0xFFE29E);
-    this._rays.position.set(0, stageCenterY);
+    // 3. 居中超大成品聚光舞台（旋转金芒 + 216px 成品插画）
+    const dishCenterY = -cardH / 2 + 206;
+    this._drawSunburst(this._rays, 162, r.grade === 'SS' ? 0xFFCC66 : 0xFFE29B);
+    this._rays.position.set(0, dishCenterY);
     this._card.addChild(this._rays);
 
-    this._dishWrap.position.set(0, stageCenterY);
-    const plateGlow = new PIXI.Graphics()
-      .beginFill(0xFFF6DF, 0.96)
-      .lineStyle(3.2, 0xDFB468, 1)
-      .drawCircle(0, 0, 108)
+    this._dishWrap.position.set(0, dishCenterY);
+    const halo = new PIXI.Graphics()
+      .beginFill(0xFFF6E0, 0.72)
+      .drawCircle(0, 0, 114)
       .endFill()
-      .lineStyle(1.5, 0xFFFFFF, 0.9)
-      .drawCircle(0, 0, 99);
-    drawDiamondStar(plateGlow, -96, -68, 8, 0xEBB958, 0.95);
-    drawDiamondStar(plateGlow, 98, -56, 6.5, 0xE46C5E, 0.9);
-    drawDiamondStar(plateGlow, 88, 74, 7, 0xEBB958, 0.9);
-
-    const dishSp = makeStickerSprite(recipeIconPath(r.comboKey), 196, 196, true);
-    this._dishWrap.addChild(plateGlow, dishSp);
-
-    // 品阶丝带角标 + 熟练度章
-    const gb = GRADE_BADGE[r.grade];
-    const gradePill = new PIXI.Graphics()
-      .lineStyle(2, gb.border, 1)
-      .beginFill(gb.bg, 1)
-      .drawRoundedRect(-128, -116, 146, 36, 18)
+      .beginFill(0xFFFDF8, 0.96)
+      .drawCircle(0, 0, 96)
       .endFill();
-    const gradeTxt = makeDisplayText(gb.label, 17, 0xFFFFFF, 0x6A2218, 2.5);
-    gradeTxt.anchor.set(0.5);
-    gradeTxt.position.set(-55, -98);
+    drawDiamondStar(halo, -104, -64, 7.5, 0xEBB958, 0.95);
+    drawDiamondStar(halo, 108, -50, 6, 0xE46C5E, 0.9);
+    drawDiamondStar(halo, 96, 72, 6.5, 0xEBB958, 0.9);
+
+    const dishSp = makeStickerSprite(recipeIconPath(r.comboKey), 208, 208, true);
+    this._dishWrap.addChild(halo, dishSp);
+
+    // 品阶圆章（左上）+ 等级标（右下）
+    const gs = GRADE_STYLE[r.grade];
+    const gBadge = new PIXI.Graphics()
+      .beginFill(gs.bg, 1)
+      .drawRoundedRect(-124, -106, 108, 36, 18)
+      .endFill();
+    const gTxt = makeDisplayText(gs.label, 18, 0xFFFFFF, gs.stroke, 2.4);
+    gTxt.anchor.set(0.5);
+    gTxt.position.set(-70, -88);
 
     const lvPill = new PIXI.Graphics()
-      .lineStyle(2, 0xDFB870, 1)
-      .beginFill(0xFFFDF8, 0.98)
-      .drawRoundedRect(46, 78, 78, 32, 16)
+      .beginFill(0x4A3423, 0.9)
+      .drawRoundedRect(50, 74, 72, 32, 16)
       .endFill();
-    const lvTxt = makeNumText(`Lv.${r.level}`, 17, COLORS.roseDeep);
+    const lvTxt = makeNumText(`Lv.${r.level}`, 17, 0xFFF7E2);
     lvTxt.anchor.set(0.5);
-    lvTxt.position.set(85, 94);
+    lvTxt.position.set(86, 90);
 
-    this._dishWrap.addChild(gradePill, gradeTxt, lvPill, lvTxt);
+    this._dishWrap.addChild(gBadge, gTxt, lvPill, lvTxt);
     this._card.addChild(this._dishWrap);
 
-    // 2. 爆品大字名称
-    const nameY = -CARD_H / 2 + 356;
-    const nameTxt = makeText(r.name, 30, COLORS.ink, true);
+    // 4. 爆品大名（34px 醒目视觉锚点）
+    const nameY = dishCenterY + 140;
+    const nameTxt = makeText(r.name, 34, COLORS.ink, true);
     nameTxt.anchor.set(0.5);
     nameTxt.position.set(0, nameY);
+    if (nameTxt.width > CARD_W - 80) nameTxt.scale.set((CARD_W - 80) / nameTxt.width);
     this._card.addChild(nameTxt);
 
-    // 3. 可视化三词条配方小图标链
+    // 5. 极简三食材图标链（零外框、零小字，纯图形语言）
     const triple = findIngredients(r.comboKey);
-    const formulaY = nameY + 56;
+    const chainY = nameY + 52;
     if (triple) {
-      const formulaWrap = new PIXI.Container();
-      formulaWrap.position.set(0, formulaY);
-      const pillW = 166;
-      const gap = 22;
-      const startX = -((pillW * 3 + gap * 2) / 2);
-
+      const step = 76;
+      const startX = -step;
       triple.forEach((ing, idx) => {
-        const px = startX + idx * (pillW + gap);
-        const bg = drawCreamCard(new PIXI.Graphics(), px, -24, pillW, 48, 24, {
-          fill: 0xFFFBF2, borderColor: 0xE5C68B, borderWidth: 1.5,
-        });
-        const ic = makeStickerSprite(ingredientIconPath(ing.id), 38, 38, true);
-        ic.position.set(px + 25, 0);
-        const it = makeText(ing.name, 15, COLORS.ink, true);
-        it.anchor.set(0, 0.5);
-        it.position.set(px + 47, 0);
-        if (it.width > pillW - 55) it.scale.set((pillW - 55) / it.width);
-        formulaWrap.addChild(bg, ic, it);
+        const cx = startX + idx * step;
+        const disc = new PIXI.Graphics()
+          .beginFill(0xFBF2E2, 0.95)
+          .drawCircle(cx, chainY, 24)
+          .endFill();
+        const ic = makeStickerSprite(ingredientIconPath(ing.id), 40, 40, true);
+        ic.position.set(cx, chainY);
+        this._card.addChild(disc, ic);
 
         if (idx < 2) {
-          const plus = makeText('+', 20, COLORS.goldDeep, true);
+          const plus = makeText('+', 18, COLORS.goldDeep, true);
           plus.anchor.set(0.5);
-          plus.position.set(px + pillW + gap / 2, -1);
-          formulaWrap.addChild(plus);
+          plus.position.set(cx + step / 2, chainY - 1);
+          this._card.addChild(plus);
         }
       });
-      this._card.addChild(formulaWrap);
     }
 
-    // 4. 暖蜜桃风味评语与镇店增益底舱
-    const wellW = CARD_W - 64;
-    const wellH = 198;
-    const wellY = -CARD_H / 2 + 452;
-    const well = new PIXI.Graphics()
-      .lineStyle(1.8, 0xEACBA1, 0.95)
-      .beginFill(0xFDF1DF, 0.97)
-      .drawRoundedRect(-wellW / 2, wellY, wellW, wellH, 24)
+    // 6. 唯一核心收益聚焦区（无任何子边框套娃，超大字号突出重点！）
+    const buffY = chainY + 42;
+    const buffH = hasQuote ? 140 : 104;
+    const buffW = CARD_W - 84;
+    const buffWash = new PIXI.Graphics()
+      .beginFill(0xFCEFE0, 0.85)
+      .drawRoundedRect(-buffW / 2, buffY, buffW, buffH, 24)
       .endFill();
-    this._card.addChild(well);
+    this._card.addChild(buffWash);
 
-    const descTxt = makeText(r.desc, 17, COLORS.inkSoft);
-    descTxt.style.wordWrap = true;
-    descTxt.style.wordWrapWidth = wellW - 32;
-    descTxt.style.breakWords = true;
-    descTxt.style.align = 'center';
-    descTxt.style.lineHeight = 26;
-    descTxt.anchor.set(0.5, 0);
-    descTxt.position.set(0, wellY + 20);
-    this._card.addChild(descTxt);
+    const mainBuff = makeText(formatRecipeBuff(r), 27, COLORS.roseDeep, true);
+    mainBuff.anchor.set(0.5);
+    mainBuff.position.set(0, buffY + 36);
+    if (mainBuff.width > buffW - 36) mainBuff.scale.set((buffW - 36) / mainBuff.width);
+    this._card.addChild(mainBuff);
 
-    // 增益金条
-    const buffBarY = wellY + 86;
-    const buffBg = new PIXI.Graphics()
-      .beginFill(0xFFF9EC, 1)
-      .lineStyle(1.6, 0xDFB870, 1)
-      .drawRoundedRect(-(wellW - 44) / 2, buffBarY, wellW - 44, 44, 22)
-      .endFill();
-    const buffTxt = makeText(
-      `✦ 镇店效果：${formatRecipeBuff(r)}（另附门店客单价 +15%）`,
-      18,
-      COLORS.roseDeep,
-      true,
-    );
-    buffTxt.anchor.set(0.5);
-    buffTxt.position.set(0, buffBarY + 22);
-    if (buffTxt.width > wellW - 68) buffTxt.scale.set((wellW - 68) / buffTxt.width);
-    this._card.addChild(buffBg, buffTxt);
+    const subBuff = makeText('挂载门店额外享 客单价 +15%', 18, COLORS.goldDeep, true);
+    subBuff.anchor.set(0.5);
+    subBuff.position.set(0, buffY + 74);
+    this._card.addChild(subBuff);
 
-    // 底部双徽章：玫瑰奖励 + 自动挂载门店图标
-    const tagsY = wellY + 158;
-    const badges: PIXI.Container[] = [];
+    if (hasQuote) {
+      const quote = makeText(`「${r.desc}」`, 15, COLORS.inkSoft);
+      quote.style.wordWrap = true;
+      quote.style.wordWrapWidth = buffW - 44;
+      quote.style.align = 'center';
+      quote.anchor.set(0.5, 0);
+      quote.position.set(0, buffY + 98);
+      this._card.addChild(quote);
+    }
+
+    // 7. 轻量单行收获与门店上架状态（彻底去掉并排小框）
+    const infoY = buffY + buffH + 34;
+    const infoRow = new PIXI.Container();
+    let curX = 0;
 
     if (opts.rosesGained > 0) {
-      const b = new PIXI.Container();
-      const bg = drawCreamCard(new PIXI.Graphics(), -112, -20, 224, 40, 20, {
-        fill: 0xFFF2EC, borderColor: COLORS.rose, borderWidth: 1.5,
-      });
-      const ic = makeStickerSprite(ICONS.currencyRose, 32, 32, true);
-      ic.position.set(-84, 0);
-      const t = makeText(`首创奖励 +${opts.rosesGained} 玫瑰`, 16, COLORS.roseDeep, true);
-      t.anchor.set(0, 0.5);
-      t.position.set(-64, 0);
-      b.addChild(bg, ic, t);
-      badges.push(b);
+      const rIco = makeStickerSprite(ICONS.currencyRose, 32, 32, true);
+      rIco.position.set(curX + 16, 0);
+      const rTxt = makeText(`首创 +${opts.rosesGained} 玫瑰`, 19, COLORS.roseDeep, true);
+      rTxt.anchor.set(0, 0.5);
+      rTxt.position.set(curX + 36, 0);
+      infoRow.addChild(rIco, rTxt);
+      curX += 36 + rTxt.width;
+    }
+
+    if (opts.rosesGained > 0 && opts.autoShopId) {
+      const dot = makeText('·', 22, COLORS.inkMuted, true);
+      dot.anchor.set(0.5);
+      dot.position.set(curX + 18, -1);
+      infoRow.addChild(dot);
+      curX += 36;
     }
 
     if (opts.autoShopId) {
       const sName = shopById(opts.autoShopId).name;
-      const roleMeta = shopRecipeSlotMeta(opts.autoShopId);
-      const b = new PIXI.Container();
-      const bw = 286;
-      const bg = drawCreamCard(new PIXI.Graphics(), -bw / 2, -20, bw, 40, 20, {
-        fill: 0xEFFAF2, borderColor: COLORS.mint, borderWidth: 1.5,
-      });
-      const ic = makeStickerSprite(SHOP_ICONS[opts.autoShopId], 34, 34, true);
-      ic.position.set(-bw / 2 + 24, 0);
-      const t = makeText(`已设为「${sName}」${roleMeta.roleTag}`, 15, COLORS.mint, true);
-      t.anchor.set(0, 0.5);
-      t.position.set(-bw / 2 + 46, 0);
-      if (t.width > bw - 56) t.scale.set((bw - 56) / t.width);
-      b.addChild(bg, ic, t);
-      badges.push(b);
-    } else {
-      const b = new PIXI.Container();
-      const bw = 282;
-      const bg = drawCreamCard(new PIXI.Graphics(), -bw / 2, -20, bw, 40, 20, {
-        fill: 0xFFFDF8, borderColor: 0xDFB870, borderWidth: 1.4,
-      });
-      const ic = makeStickerSprite(ICONS.shop, 30, 30, true);
-      ic.position.set(-bw / 2 + 22, 0);
-      const t = makeText('可选店设为镇店主打或贵宾茶歇', 15, COLORS.goldDeep, true);
-      t.anchor.set(0, 0.5);
-      t.position.set(-bw / 2 + 42, 0);
-      b.addChild(bg, ic, t);
-      badges.push(b);
+      const sIco = makeStickerSprite(SHOP_ICONS[opts.autoShopId], 34, 34, true);
+      sIco.position.set(curX + 17, 0);
+      const sTxt = makeText(`已上架「${sName}」`, 19, COLORS.mint, true);
+      sTxt.anchor.set(0, 0.5);
+      sTxt.position.set(curX + 38, 0);
+      infoRow.addChild(sIco, sTxt);
+      curX += 38 + sTxt.width;
+    } else if (opts.rosesGained <= 0) {
+      const sTxt = makeText('尚未上架门店，可点右下角选店挂载', 18, COLORS.inkSoft, true);
+      sTxt.anchor.set(0, 0.5);
+      sTxt.position.set(0, 0);
+      infoRow.addChild(sTxt);
+      curX = sTxt.width;
     }
 
-    if (badges.length === 2) {
-      badges[0].position.set(-148, tagsY);
-      badges[1].position.set(124, tagsY);
-      this._card.addChild(badges[0], badges[1]);
-    } else if (badges.length === 1) {
-      badges[0].position.set(0, tagsY);
-      this._card.addChild(badges[0]);
+    infoRow.position.set(-curX / 2, infoY);
+    if (curX > CARD_W - 72) {
+      const s = (CARD_W - 72) / curX;
+      infoRow.scale.set(s);
+      infoRow.position.set(-(curX * s) / 2, infoY);
     }
+    this._card.addChild(infoRow);
 
-    // 5. 底部双按钮
-    const btnY = CARD_H / 2 - 64;
+    // 8. 底部 1 次 1 主清爽双按钮
+    const btnY = cardH / 2 - 60;
     const keepBtn = new Button({
-      width: 248,
-      height: 70,
+      width: 244,
+      height: 68,
       variant: 'cream',
-      fontSize: 23,
-      label: '继续调配',
+      fontSize: 22,
+      label: '继续研发',
       onTap: () => {
         AudioManager.play('ui_click');
         this._finish(false);
       },
     });
-    keepBtn.position.set(-138, btnY);
+    keepBtn.position.set(-134, btnY);
 
-    const codexBtn = new Button({
-      width: 248,
-      height: 70,
+    const equipBtn = new Button({
+      width: 256,
+      height: 68,
       variant: opts.autoShopId ? 'gold' : 'rose',
       fontSize: 22,
-      label: opts.autoShopId ? '更换镇店门店' : '✦ 选店挂载',
+      label: opts.autoShopId ? '更换门店' : '上架门店',
       onTap: () => {
         AudioManager.play('ui_click');
         const comboKey = r.comboKey;
@@ -334,9 +314,9 @@ class RecipeRevealModalView extends PIXI.Container {
         ShopEquipPickerModal.pickShopForRecipe(comboKey);
       },
     });
-    codexBtn.position.set(138, btnY);
+    equipBtn.position.set(134, btnY);
 
-    this._card.addChild(keepBtn, codexBtn);
+    this._card.addChild(keepBtn, equipBtn);
   }
 
   private _drawSunburst(g: PIXI.Graphics, radius: number, color: number): void {
@@ -344,8 +324,8 @@ class RecipeRevealModalView extends PIXI.Container {
     const rays = 14;
     for (let i = 0; i < rays; i++) {
       const a0 = (i / rays) * Math.PI * 2;
-      const a1 = a0 + (Math.PI / rays) * 0.52;
-      g.beginFill(color, 0.24)
+      const a1 = a0 + (Math.PI / rays) * 0.48;
+      g.beginFill(color, 0.22)
         .moveTo(0, 0)
         .lineTo(Math.cos(a0) * radius, Math.sin(a0) * radius)
         .lineTo(Math.cos(a1) * radius, Math.sin(a1) * radius)
@@ -371,7 +351,7 @@ class RecipeRevealModalView extends PIXI.Container {
     TweenManager.to({
       target: this,
       props: { alpha: 0 },
-      duration: 0.15,
+      duration: 0.14,
       ease: Ease.easeInQuad,
       onComplete: () => {
         this.visible = false;

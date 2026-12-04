@@ -1,7 +1,11 @@
 /**
- * 招牌爆品研发室（`RecipeLabSheet` · v13 全图化高定工坊版）：
- * 1. 「研发调配台」：阳光大理石研发工坊舞台 + 三大瓷盘食材槽实时可视化预览 + 鎏金神秘餐盖/成品盘 + 3×2 大尺寸食材插画卡；
- * 2. 「镇店图鉴」：全插画爆品典藏墙（含已研单品大图、三食材图标链、门店挂载与未破译传世秘方线索卡）。
+ * 招牌爆品研发工坊（`RecipeLabSheet` · v14 无框高定画报重构版）：
+ * 彻底告别旧版 40+ 层层套娃细线框与密密麻麻 13px 小字，聚焦三大核心体验：
+ * 1. 全幅阳光法式大理石工坊实景（零外框），中央 204px 超大悬浮成品/鎏金餐盖作为唯一视觉主角，收益大数字一眼看清；
+ * 2. 合并旧版重复的「3瓷盘 + 3步骤Tab」为大理石台面唯一交互三槽，槽位直接衔接下方一体式奶白丝缎选材抽屉，
+ *    未选中食材彻底去框放大展示，并内置「传世秘方高亮提示 + 一键备料」；
+ * 3. 顶部杂乱的「产业供应长条框」收敛为轻盈浮角胶囊（带空缺红点，一键总览选菜），底部去外框直置唯一全宽主按钮，
+ *    灵感不足时主按钮直接支持一键现金采购，零迷茫操作闭环。
  */
 import * as PIXI from 'pixi.js';
 import {
@@ -9,7 +13,6 @@ import {
   ICONS,
   RECIPE_LAB_ASSETS,
   SHOP_ICONS,
-  UI_SLICES,
   ingredientIconPath,
   recipeIconPath,
 } from '@/data/art';
@@ -23,7 +26,7 @@ import {
   type RecipeGrade,
   type SignatureRecipeDef,
 } from '@/data/recipes';
-import { SHOPS, shopById, shopRecipeSlotMeta, type ShopId } from '@/data/world';
+import { SHOPS, shopById, type ShopId } from '@/data/world';
 import { EV } from '@/config/events';
 import { AudioManager } from '@/core/AudioManager';
 import { EventBus } from '@/core/EventBus';
@@ -50,18 +53,14 @@ import { PAGE_PAD, Page } from '@/ui/Page';
 import { ScrollView } from '@/ui/ScrollView';
 import {
   COLORS,
-  createNineSlice2x,
-  drawCreamCard,
-  makeCouturePlaque,
   makeDisplayText,
   makeNumText,
   makeStickerSprite,
   makeText,
+  verticalGradientTexture,
 } from '@/ui/theme';
 import {
-  applyFit,
   applyGray,
-  fitCover,
   gameTexture,
   isTextureReady,
   watchTextures,
@@ -72,16 +71,16 @@ import { ShopEquipPickerModal } from './ShopEquipPickerModal';
 
 type LabTab = 'craft' | 'codex';
 type SlotKind = 'base' | 'soul' | 'hype';
-type CodexFilter = 'all' | 'unlocked' | 'locked';
+type CodexTab = 'owned' | 'signatures';
 
-const GRADE_COLORS: Readonly<Record<RecipeGrade, { bg: number; text: number }>> = {
-  SS: { bg: 0xC64435, text: 0xFFFFFF },
-  S: { bg: 0xD88F24, text: 0xFFFFFF },
-  A: { bg: 0xDC6E4D, text: 0xFFFFFF },
-  B: { bg: 0x3A9660, text: 0xFFFFFF },
+const GRADE_STYLE: Readonly<Record<RecipeGrade, { label: string; bg: number; stroke: number }>> = {
+  SS: { label: 'SS', bg: 0xC64435, stroke: 0x6A1E15 },
+  S: { label: 'S', bg: 0xD88F24, stroke: 0x7A490D },
+  A: { label: 'A', bg: 0xDC6E4D, stroke: 0x7B321D },
+  B: { label: 'B', bg: 0x3A9660, stroke: 0x1D5836 },
 };
 
-const SHORT_BUFF_TAG: Readonly<Record<RecipeBuffKind, string>> = {
+const SHORT_BUFF: Readonly<Record<RecipeBuffKind, string>> = {
   shopIncome: '秒伤增益',
   tapCrit: '暴击专精',
   battleRep: '口碑牌力',
@@ -90,38 +89,45 @@ const SHORT_BUFF_TAG: Readonly<Record<RecipeBuffKind, string>> = {
   costCut: '升级减免',
 };
 
+const SLOT_META: readonly { kind: SlotKind; num: string; short: string; title: string }[] = [
+  { kind: 'base', num: '①', short: '基底', title: '选择核心基底' },
+  { kind: 'soul', num: '②', short: '风味', title: '选择灵魂风味' },
+  { kind: 'hype', num: '③', short: '造势', title: '选择破圈造势' },
+];
+
 export class RecipeLabSheet extends Page {
-  private readonly _subBar = new PIXI.Container();
-  private readonly _shopsStrip = new PIXI.Container();
+  private readonly _sceneBackdrop = new PIXI.Container();
   private readonly _craftWrap = new PIXI.Container();
   private readonly _codexWrap = new PIXI.Container();
-  private readonly _codexFilterBar = new PIXI.Container();
+  private readonly _codexHeader = new PIXI.Container();
   private readonly _codexScroll = new ScrollView();
 
   private _tab: LabTab = 'craft';
   private _activeSlot: SlotKind = 'base';
-  private _codexFilter: CodexFilter = 'all';
+  private _codexTab: CodexTab = 'owned';
   private _selBase = RECIPE_BASES[0].id;
   private _selSoul = RECIPE_SOULS[0].id;
   private _selHype = RECIPE_HYPES[0].id;
   private _targetShopForEquip: ShopId | null = null;
 
-  private _clocheNode: PIXI.Container | null = null;
-  private _clocheBaseY = 0;
+  private _heroDishNode: PIXI.Container | null = null;
+  private _heroDishBaseY = 0;
   private _animTime = 0;
   private _bounceSlot: SlotKind | null = null;
 
   private readonly _tickFn = (dt: number): void => {
     this._animTime += Math.min(0.05, dt / 60);
-    if (this._clocheNode && !this._clocheNode.destroyed) {
-      this._clocheNode.y = this._clocheBaseY + Math.sin(this._animTime * 2.6) * 3.5;
+    if (this._heroDishNode && !this._heroDishNode.destroyed) {
+      this._heroDishNode.y = this._heroDishBaseY + Math.sin(this._animTime * 2.4) * 5;
     }
   };
 
   constructor() {
     super('爆品研发');
-    this._codexWrap.addChild(this._codexFilterBar, this._codexScroll);
-    this.body.addChild(this._subBar, this._shopsStrip, this._craftWrap, this._codexWrap);
+    this.hideDefaultBg = true;
+    this._codexWrap.addChild(this._codexHeader, this._codexScroll);
+    this.body.addChild(this._sceneBackdrop, this._craftWrap, this._codexWrap);
+
     EventBus.on(EV.recipeChanged, () => { if (this.isOpen) this.rebuild(); });
     EventBus.on(EV.inspirationChanged, () => { if (this.isOpen) this.rebuild(); });
     EventBus.on(EV.shopChanged, () => { if (this.isOpen) this.rebuild(); });
@@ -130,14 +136,13 @@ export class RecipeLabSheet extends Page {
   /** 从产业页点击某家门店的镇店槽直达图鉴挂载 */
   openForShop(shopId: ShopId): void {
     this._targetShopForEquip = shopId;
-    const discoveredCount = Object.keys(GameState.save.discoveredRecipes ?? {}).filter(
-      (k) => (GameState.save.discoveredRecipes[k] ?? 0) > 0,
-    ).length;
+    const discoveredCount = Object.values(GameState.save.discoveredRecipes ?? {}).filter((v) => v > 0).length;
     this._tab = discoveredCount > 0 ? 'codex' : 'craft';
+    this._codexTab = 'owned';
     this.open();
   }
 
-   protected override onOpen(): void {
+  protected override onOpen(): void {
     const shopIconPaths = Object.values(SHOP_ICONS);
     watchTextures([...ALL_RECIPE_LAB_TEXTURES, ...shopIconPaths], () => {
       if (this.isOpen) this.rebuild();
@@ -148,601 +153,604 @@ export class RecipeLabSheet extends Page {
 
   protected override onClose(): void {
     this._targetShopForEquip = null;
-    this._clocheNode = null;
+    this._heroDishNode = null;
     Game.ticker.remove(this._tickFn);
   }
 
-  protected layoutBody(top: number, bottom: number): void {
-    this._clocheNode = null;
-    this._buildSubBar(top);
-    const stripY = top + 54;
-    const stripH = this._buildOpenShopsStrip(stripY);
-    const bodyTop = stripY + stripH + 10;
-    this._craftWrap.visible = this._tab === 'craft';
-    this._codexWrap.visible = this._tab === 'codex';
-
-    if (this._tab === 'craft') {
-      this._buildCraftBench(bodyTop, bottom);
-    } else {
-      this._buildCodexList(bodyTop, bottom);
+  protected override onMoneyChanged(): void {
+    // 现金波动可能影响主按钮“采购 1 灵感”是否可用，仅在灵感为 0 时轻刷
+    if (this._tab === 'craft' && (GameState.save.inspiration ?? 0) <= 0) {
+      this.rebuild();
     }
   }
 
-  /** 顶部常驻「已开业门店镇店展架」：一眼看清哪家店挂了哪道菜、哪家空缺，点击任意门店直接可视化换菜 */
-  private _buildOpenShopsStrip(y: number): number {
-    for (const c of this._shopsStrip.removeChildren()) c.destroy({ children: true });
+  protected layoutBody(top: number, bottom: number): void {
+    this._heroDishNode = null;
+    this._craftWrap.visible = this._tab === 'craft';
+    this._codexWrap.visible = this._tab === 'codex';
+
+    const bodyH = bottom - top;
+    const heroH = Math.max(478, Math.min(596, Math.round(bodyH * 0.425)));
+    const drawerTop = top + heroH;
+
+    this._buildFullBleedBackdrop(top, drawerTop);
+
+    if (this._tab === 'craft') {
+      this._buildCraftExperience(top, drawerTop, bottom);
+    } else {
+      this._buildCodexGallery(top, bottom);
+    }
+  }
+
+  /** 全幅阳光法式大理石工坊实景（Craft 态满铺上半屏；Codex 态柔和柔焦暖奶油画廊底） */
+  private _buildFullBleedBackdrop(top: number, drawerTop: number): void {
+    for (const c of this._sceneBackdrop.removeChildren()) c.destroy({ children: true });
     const W = Game.logicWidth;
-    const fullW = W - PAGE_PAD * 2;
+    const H = Game.logicHeight;
+
+    // 底层暖象牙丝缎渐层
+    const baseGrad = new PIXI.Sprite(verticalGradientTexture(0xFFFDF7, 0xFAF0DF, 0xF5E7CE, 128));
+    baseGrad.width = W;
+    baseGrad.height = H;
+    this._sceneBackdrop.addChild(baseGrad);
+
+    if (this._tab !== 'craft') return;
+
+    // 实景大理石工坊插画（优先加载 750x760 高清全幅，未就绪时用旧图无缝兜底）
+    const artSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+    const applyBg = (): void => {
+      if (artSprite.destroyed) return;
+      const primary = gameTexture(RECIPE_LAB_ASSETS.atelierBg);
+      const fallback = gameTexture(RECIPE_LAB_ASSETS.stageBg);
+      const tex = isTextureReady(primary) ? primary : isTextureReady(fallback) ? fallback : null;
+      if (!tex) return;
+      artSprite.texture = tex;
+      const targetBottom = drawerTop + 26;
+      const scale = Math.max(W / tex.width, targetBottom / tex.height);
+      artSprite.scale.set(scale);
+      artSprite.x = (W - tex.width * scale) / 2;
+      // 精准对齐大理石台面前沿到抽屉顶缘，确保三食材稳稳坐落在大理石台面上
+      artSprite.y = Math.min(0, targetBottom - tex.height * scale);
+    };
+    applyBg();
+    whenTextureReady(RECIPE_LAB_ASSETS.atelierBg, applyBg);
+    whenTextureReady(RECIPE_LAB_ASSETS.stageBg, applyBg);
+    this._sceneBackdrop.addChild(artSprite);
+
+    // 顶部极轻柔象牙薄雾，保证返回键、标题与双货币 100% 锐利可读（无生硬横条！）
+    const topMist = new PIXI.Sprite(verticalGradientTexture(0xFFFDF8, 0xFFFBF2, 0xFFFBF2, 64));
+    topMist.width = W;
+    topMist.height = top + 34;
+    topMist.alpha = 0.56;
+    this._sceneBackdrop.addChild(topMist);
+  }
+
+  /** ==================== 研发调配台（全新无框高定画报版） ==================== */
+  private _buildCraftExperience(top: number, drawerTop: number, bottom: number): void {
+    for (const c of this._craftWrap.removeChildren()) c.destroy({ children: true });
+    const W = Game.logicWidth;
+    const H = Game.logicHeight;
+    const save = GameState.save;
+
+    // 1. 顶部极轻盈浮角三胶囊（取代旧版副栏 + 92px 产业供应大框，直接省出 140px 呼吸视野）
+    this._buildFloatingCornerPills(top);
+
+    // 2. 视觉绝对 C 位：阳光聚光下的超大悬浮成品 / 鎏金神秘餐盖 + 极简大标题
+    const heroZoneTop = top + 56;
+    const pedRowY = drawerTop - 84;
+    const heroCenterY = heroZoneTop + Math.round((pedRowY - 62 - heroZoneTop) * 0.44);
+    this._buildHeroCenterpiece(W / 2, heroCenterY, pedRowY - 64);
+
+    // 3. 大理石台面三枚唯一交互食材槽（合并旧版重复的 3 瓷盘 + 3 步骤 Tab）
+    const pedXs = [156, W / 2, W - 156];
+    this._buildMarblePedestals(pedXs, pedRowY);
+
+    // 4. 下半屏一体式暖奶白丝缎抽屉（零套娃外框，顶部自然带指向当前槽的柔和弧尖）
+    const activeIdx = this._activeSlot === 'base' ? 0 : this._activeSlot === 'soul' ? 1 : 2;
+    const drawerBg = new PIXI.Graphics();
+    // 抽屉顶部柔和投影
+    drawerBg.beginFill(0x7C5934, 0.09)
+      .drawRoundedRect(0, drawerTop - 5, W, H - drawerTop + 40, 34)
+      .endFill();
+    // 丝缎奶白主面
+    drawerBg.beginFill(0xFFFDF9, 0.99)
+      .drawRoundedRect(0, drawerTop, W, H - drawerTop + 40, 34)
+      .endFill();
+    // 顶部极细香槟丝线
+    drawerBg.lineStyle(1.4, 0xEAD6B4, 0.9)
+      .moveTo(34, drawerTop + 1)
+      .lineTo(W - 34, drawerTop + 1);
+    // 指向当前激活食材槽的柔滑小弧尖（一眼看懂上下联动！）
+    const notchX = pedXs[activeIdx];
+    drawerBg.lineStyle(0)
+      .beginFill(0xFFFDF9, 1)
+      .moveTo(notchX - 20, drawerTop + 2)
+      .lineTo(notchX, drawerTop - 13)
+      .lineTo(notchX + 20, drawerTop + 2)
+      .closePath()
+      .endFill()
+      .lineStyle(1.4, 0xEAD6B4, 0.9)
+      .moveTo(notchX - 20, drawerTop + 1)
+      .lineTo(notchX, drawerTop - 13)
+      .lineTo(notchX + 20, drawerTop + 1);
+    this._craftWrap.addChild(drawerBg);
+
+    // 5. 抽屉顶部：清晰步骤大标题 + 极简一行秘方线索（无任何外框！）
+    const nextSig = this._pickGuidedSignature();
+    const headerTop = drawerTop + 16;
+    const headerH = this._buildDrawerHeader(headerTop, nextSig);
+
+    // 6. 中部 3×2 去框大尺寸食材陈列格
+    const ctaAreaH = 108;
+    const gridTop = headerTop + headerH + 6;
+    const gridAvailH = Math.max(250, bottom - ctaAreaH - gridTop);
+    this._buildFramelessIngredientGrid(gridTop, gridAvailH, nextSig);
+
+    // 7. 底部唯一全宽主按钮（零外框包裹！灵感不足时直接一键采购）
+    const comboKey = makeComboKey(this._selBase, this._selSoul, this._selHype);
+    const knownLv = save.discoveredRecipes[comboKey] ?? 0;
+    const insp = save.inspiration ?? 0;
+    const buyCost = inspirationBuyCost(baseIncomePerSec(save));
+
+    let btnVariant: 'rose' | 'gold' | 'mint' | 'cream' = 'rose';
+    let btnLabel = '✦ 开炉研发新品 · 1 灵感';
+    let btnEnabled = true;
+    let onPrimaryTap = (): void => this._doCraft();
+
+    if (knownLv >= 5) {
+      btnVariant = 'cream';
+      btnLabel = '该配方已臻满阶 Lv.5';
+      btnEnabled = false;
+    } else if (insp <= 0) {
+      btnVariant = save.money >= buyCost ? 'mint' : 'gold';
+      btnLabel = `采购 1 点灵感 · ¥${formatMoney(buyCost)}`;
+      btnEnabled = true;
+      onPrimaryTap = () => this._doBuyInspiration();
+    } else if (knownLv > 0) {
+      btnVariant = 'gold';
+      btnLabel = `✦ 精进至 Lv.${knownLv + 1} · 1 灵感`;
+    } else {
+      btnVariant = 'rose';
+      btnLabel = '✦ 开炉研发新品 · 1 灵感';
+    }
+
+    const craftBtn = new Button({
+      width: 568,
+      height: 76,
+      variant: btnVariant,
+      fontSize: 24,
+      label: btnLabel,
+      onTap: onPrimaryTap,
+    });
+    craftBtn.setEnabled(btnEnabled);
+    craftBtn.position.set(W / 2, bottom - 48);
+    this._craftWrap.addChild(craftBtn);
+    TutorialManager.registerTarget('recipe_lab.craft_btn', craftBtn);
+  }
+
+  /** 顶部极轻浮角入口：左「门店招牌 + 秘方图鉴」、右「灵感 +」 */
+  private _buildFloatingCornerPills(top: number): void {
+    const W = Game.logicWidth;
     const save = GameState.save;
     const openShops = SHOPS.filter((s) => (save.shops[s.id] ?? 0) > 0);
-    const stripH = 92;
-
-    this._shopsStrip.position.set(PAGE_PAD, y);
-    this._shopsStrip.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, fullW, stripH, 20, {
-      fill: 0xFFF8EB,
-      borderColor: 0xDFB870,
-      borderWidth: 1.8,
-    }));
-
     const equippedCount = openShops.filter((s) => {
       const k = save.equippedRecipes?.[s.id];
       return Boolean(k && (save.discoveredRecipes?.[k] ?? 0) > 0);
     }).length;
+    const missingCount = Math.max(0, openShops.length - equippedCount);
+    const ownedCount = Object.values(save.discoveredRecipes ?? {}).filter((v) => v > 0).length;
 
-    // 左侧铭牌标题栏
-    const tagBg = new PIXI.Graphics()
-      .beginFill(0xFCEBD2, 1)
-      .lineStyle(1.4, 0xE2BC76, 1)
-      .drawRoundedRect(10, 10, 96, stripH - 20, 14)
-      .endFill();
-    const tagT1 = makeText('产业供应', 16, COLORS.ink, true);
-    tagT1.anchor.set(0.5);
-    tagT1.position.set(58, 31);
-    const tagT2 = makeText(
-      openShops.length > 0 ? `已配 ${equippedCount}/${openShops.length}` : '暂无开业',
-      14,
-      equippedCount < openShops.length ? COLORS.roseDeep : COLORS.mint,
+    const pillH = 44;
+
+    // 左 1：门店招牌浮角（空缺时自带醒目珊瑚提示点，一键弹门店总览）
+    const shopW = missingCount > 0 ? 174 : 148;
+    const shopPill = this._makeFrostedPill(shopW, pillH, missingCount > 0 ? 0xFFF3EE : 0xFFFDF8);
+    shopPill.position.set(PAGE_PAD, top + 4);
+    const sIco = makeStickerSprite(openShops[0] ? SHOP_ICONS[openShops[0].id] : ICONS.shop, 32, 32, true);
+    sIco.position.set(24, pillH / 2);
+    const sLbl = makeText(
+      openShops.length > 0
+        ? (missingCount > 0 ? `门店 ${equippedCount}/${openShops.length} · 空缺` : `门店 ${equippedCount}/${openShops.length}`)
+        : '门店招牌',
+      16,
+      missingCount > 0 ? COLORS.roseDeep : COLORS.ink,
       true,
     );
-    tagT2.anchor.set(0.5);
-    tagT2.position.set(58, 57);
-    this._shopsStrip.addChild(tagBg, tagT1, tagT2);
-
-    if (openShops.length === 0) {
-      const emptyHint = makeText('先在「产业」开启首家门店，即可在此一键选菜镇店！', 16, COLORS.inkSoft, true);
-      emptyHint.anchor.set(0, 0.5);
-      emptyHint.position.set(122, stripH / 2);
-      this._shopsStrip.addChild(emptyHint);
-      return stripH;
+    sLbl.anchor.set(0, 0.5);
+    sLbl.position.set(44, pillH / 2);
+    shopPill.addChild(sIco, sLbl);
+    if (missingCount > 0) {
+      const dot = new PIXI.Graphics()
+        .lineStyle(2, 0xFFFDF9, 1)
+        .beginFill(COLORS.rose, 1)
+        .drawCircle(shopW - 4, 5, 7)
+        .endFill();
+      shopPill.addChild(dot);
     }
-
-    // 右侧横向门店展位（支持横向滑动，最多 10 家门店全清晰可见）
-    const slotAreaX = 116;
-    const slotAreaW = fullW - slotAreaX - 10;
-    const tileW = 104;
-    const tileH = 74;
-    const tileGap = 8;
-
-    const rowContainer = new PIXI.Container();
-    const rowMask = new PIXI.Graphics()
-      .beginFill(0xFFFFFF, 1)
-      .drawRoundedRect(slotAreaX, 6, slotAreaW, stripH - 12, 14)
-      .endFill();
-    rowContainer.position.set(slotAreaX, 9);
-    rowContainer.mask = rowMask;
-    this._shopsStrip.addChild(rowMask, rowContainer);
-
-    const content = new PIXI.Container();
-    rowContainer.addChild(content);
-
-    let dragMoved = false;
-    openShops.forEach((shop, idx) => {
-      const eqKey = save.equippedRecipes?.[shop.id];
-      const eqLv = eqKey ? (save.discoveredRecipes?.[eqKey] ?? 0) : 0;
-      const hasDish = Boolean(eqKey && eqLv > 0);
-      const isTarget = this._targetShopForEquip === shop.id;
-
-      const tile = new PIXI.Container();
-      tile.position.set(idx * (tileW + tileGap), 0);
-      tile.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, tileW, tileH, 15, {
-        fill: hasDish ? 0xFFFDF9 : 0xFFF1EC,
-        borderColor: isTarget || !hasDish ? COLORS.rose : 0xDFC188,
-        borderWidth: isTarget || !hasDish ? 2.0 : 1.5,
-      }));
-
-      const sIco = makeStickerSprite(SHOP_ICONS[shop.id], 42, 42, true);
-      sIco.position.set(32, 27);
-      tile.addChild(sIco);
-
-      // 右上角：已挂载爆品缩略图 或 醒目「+空缺」角标
-      if (hasDish && eqKey) {
-        const dRing = new PIXI.Graphics()
-          .lineStyle(1.8, COLORS.rose, 1)
-          .beginFill(0xFFFDF8, 1)
-          .drawCircle(tileW - 23, 23, 18)
-          .endFill();
-        const dIco = makeStickerSprite(recipeIconPath(eqKey), 30, 30, true);
-        dIco.position.set(tileW - 23, 23);
-        tile.addChild(dRing, dIco);
-      } else {
-        const emptyBadge = new PIXI.Graphics()
-          .beginFill(COLORS.rose, 1)
-          .drawRoundedRect(tileW - 48, 7, 42, 22, 11)
-          .endFill();
-        const emptyTxt = makeText('+空缺', 13, 0xFFFFFF, true);
-        emptyTxt.anchor.set(0.5);
-        emptyTxt.position.set(tileW - 27, 18);
-        tile.addChild(emptyBadge, emptyTxt);
-      }
-
-      const sName = makeText(shop.name.slice(0, 4), 14, hasDish ? COLORS.ink : COLORS.roseDeep, true);
-      sName.anchor.set(0.5);
-      sName.position.set(tileW / 2, tileH - 14);
-      tile.addChild(sName);
-
-      tile.eventMode = 'static';
-      tile.cursor = 'pointer';
-      tile.on('pointertap', () => {
-        if (dragMoved) return;
-        AudioManager.play('ui_click');
-        ShopEquipPickerModal.pickRecipeForShop(shop.id, () => {
-          this._tab = 'craft';
-          this.rebuild();
-        });
-      });
-      content.addChild(tile);
-    });
-
-    const totalContentW = openShops.length * (tileW + tileGap) - tileGap;
-    if (totalContentW > slotAreaW) {
-      const minX = slotAreaW - totalContentW;
-      let dragging = false;
-      let startX = 0;
-      let originX = 0;
-      rowContainer.eventMode = 'static';
-      rowContainer.hitArea = new PIXI.Rectangle(0, 0, slotAreaW, tileH);
-      rowContainer.on('pointerdown', (e: PIXI.FederatedPointerEvent) => {
-        dragging = true;
-        dragMoved = false;
-        startX = e.global.x / Game.scale;
-        originX = content.x;
-      });
-      rowContainer.on('globalpointermove', (e: PIXI.FederatedPointerEvent) => {
-        if (!dragging) return;
-        const dx = e.global.x / Game.scale - startX;
-        if (Math.abs(dx) > 6) dragMoved = true;
-        content.x = Math.max(minX, Math.min(0, originX + dx));
-      });
-      const stop = (): void => { dragging = false; };
-      rowContainer.on('pointerup', stop);
-      rowContainer.on('pointerupoutside', stop);
-    }
-
-    return stripH;
-  }
-
-  private _buildSubBar(top: number): void {
-    for (const c of this._subBar.removeChildren()) c.destroy({ children: true });
-    const W = Game.logicWidth;
-    const save = GameState.save;
-    const totalDiscovered = Object.values(save.discoveredRecipes ?? {}).filter((v) => v > 0).length;
-
-    const tabs: [LabTab, string][] = [
-      ['craft', '研发调配台'],
-      ['codex', `镇店图鉴 (${totalDiscovered})`],
-    ];
-
-    tabs.forEach(([key, label], i) => {
-      const on = this._tab === key;
-      const w = 178;
-      const h = 46;
-      const node = new PIXI.Container();
-      node.position.set(PAGE_PAD + i * (w + 10), top);
-      const spec = on
-        ? { path: UI_SLICES.btnSmCoral, pad2x: 16, left2x: 88, top2x: 68, right2x: 88, bottom2x: 68 }
-        : { path: UI_SLICES.btnMdCream, pad2x: 12, left2x: 102, top2x: 70, right2x: 102, bottom2x: 70 };
-      node.addChild(createNineSlice2x(spec, w, h, false));
-      const txt = on
-        ? makeDisplayText(label, 18, 0xFFFFFF, 0x8C322B, 3.0)
-        : makeText(label, 18, COLORS.ink, true);
-      txt.anchor.set(0.5);
-      txt.position.set(w / 2, h / 2 - 0.5);
-      node.addChild(txt);
-      node.eventMode = 'static';
-      node.cursor = 'pointer';
-      node.on('pointertap', () => {
-        if (this._tab === key) return;
-        AudioManager.play('ui_click');
-        this._tab = key;
+    shopPill.on('pointertap', () => {
+      AudioManager.play('ui_click');
+      ShopEquipPickerModal.openShopOverview(() => {
+        this._tab = 'craft';
         this.rebuild();
       });
-      this._subBar.addChild(node);
     });
 
-    // 右侧研发灵感胶囊 + 现金采购快捷按钮
-    const buyCost = inspirationBuyCost(baseIncomePerSec(save));
-    const inspW = 314;
-    const inspPill = new PIXI.Container();
-    inspPill.position.set(W - PAGE_PAD - inspW, top);
-    inspPill.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, inspW, 46, 23, {
-      fill: 0xFFF9EC, borderColor: 0xDFB870,
-    }));
-    const starIco = makeStickerSprite(ICONS.questStar, 34, 34, true);
-    starIco.position.set(24, 23);
-    const inspTxt = makeText(`灵感 ${save.inspiration ?? 0}`, 18, COLORS.roseDeep, true);
-    inspTxt.anchor.set(0, 0.5);
-    inspTxt.position.set(44, 23);
-
-    const addBg = new PIXI.Graphics()
-      .beginFill(save.money >= buyCost ? 0xE8B866 : 0xE3DACD, 1)
-      .drawRoundedRect(inspW - 150, 7, 142, 32, 16)
-      .endFill();
-    const addTxt = makeText(`+采购 ¥${formatMoney(buyCost)}`, 15, COLORS.ink, true);
-    addTxt.anchor.set(0.5);
-    addTxt.position.set(inspW - 79, 23);
-
-    inspPill.addChild(starIco, inspTxt, addBg, addTxt);
-    inspPill.eventMode = 'static';
-    inspPill.cursor = 'pointer';
-    inspPill.on('pointertap', () => {
-      if (GameState.buyInspiration()) {
-        AudioManager.play('coin_spend');
-        ToastManager.show('采购高定原料成功 · 研发灵感 +1', 'success');
-      } else {
-        ToastManager.show('流动现金不足，主舞台出单也能免费得灵感！');
-      }
-    });
-    this._subBar.addChild(inspPill);
-  }
-
-  private _buildCraftBench(top: number, bottom: number): void {
-    for (const c of this._craftWrap.removeChildren()) c.destroy({ children: true });
-    const W = Game.logicWidth;
-    const fullW = W - PAGE_PAD * 2;
-    const availH = bottom - top;
-
-    const dockH = 122;
-    const dockY = bottom - dockH;
-    const catBarH = 52;
-    const stageH = Math.max(264, Math.min(336, Math.round(availH * 0.295)));
-
-    // 1. 高定阳光大理石研发工坊舞台（背景插画 + 手札线索条 + 三食材瓷盘 + 成品揭晓圆台）
-    this._buildAtelierStage(PAGE_PAD, top, fullW, stageH);
-
-    // 2. 三步骤图文切换栏（带当前已选小图）
-    const catY = top + stageH + 10;
-    this._buildCategoryBar(PAGE_PAD, catY, fullW, catBarH);
-
-    // 3. 3×2 大尺寸食材插画展示柜（自适应铺满中间区域，告别大块留白）
-    const gridTop = catY + catBarH + 10;
-    const gridBottom = dockY - 10;
-    this._buildIngredientShowcase(PAGE_PAD, gridTop, fullW, Math.max(260, gridBottom - gridTop));
-
-    // 4. 底部开炉操作舱
-    this._buildCraftDock(PAGE_PAD, dockY, fullW, dockH);
-  }
-
-  private _buildAtelierStage(x: number, y: number, w: number, h: number): void {
-    const save = GameState.save;
-    const stage = new PIXI.Container();
-    stage.position.set(x, y);
-
-    // 底色兜底 + 遮罩圆角背景插画
-    const bgFallback = new PIXI.Graphics()
-      .beginFill(0xF8EBD4, 1)
-      .drawRoundedRect(0, 0, w, h, 24)
-      .endFill();
-    const mask = new PIXI.Graphics()
-      .beginFill(0xFFFFFF, 1)
-      .drawRoundedRect(0, 0, w, h, 24)
-      .endFill();
-    const bgSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
-    bgSprite.mask = mask;
-
-    const fitBg = (): void => {
-      if (bgSprite.destroyed) return;
-      const tex = gameTexture(RECIPE_LAB_ASSETS.stageBg);
-      if (!isTextureReady(tex)) return;
-      bgSprite.texture = tex;
-      applyFit(bgSprite, fitCover(tex.width, tex.height, w, h));
-    };
-    if (isTextureReady(gameTexture(RECIPE_LAB_ASSETS.stageBg))) fitBg();
-    else whenTextureReady(RECIPE_LAB_ASSETS.stageBg, fitBg);
-
-    // 柔和奶油光晕层，确保前景瓷盘和菜品图 100% 清晰通透
-    const glaze = new PIXI.Graphics()
-      .beginFill(0xFFF9EE, 0.24)
-      .drawRoundedRect(0, 0, w, h, 24)
-      .endFill()
-      .beginFill(0xFFFDF8, 0.42)
-      .drawRoundedRect(8, h * 0.44, w - 16, h * 0.54, 20)
-      .endFill();
-
-    const rim = new PIXI.Graphics()
-      .lineStyle(2.6, 0xDFB870, 0.96)
-      .drawRoundedRect(0, 0, w, h, 24)
-      .lineStyle(1.2, 0xFFFFFF, 0.85)
-      .drawRoundedRect(4, 4, w - 8, h - 8, 21);
-
-    stage.addChild(bgFallback, mask, bgSprite, glaze, rim);
-
-    // 顶部悬浮「外婆秘方手札」图文线索条
-    const sigSolved = SIGNATURE_RECIPES.filter((r) => (save.discoveredRecipes[r.comboKey] ?? 0) > 0).length;
-    const nextUndiscovered = SIGNATURE_RECIPES.find((r) => !(save.discoveredRecipes[r.comboKey] > 0));
-    const clueH = 54;
-    const clueW = w - 24;
-    const clueBar = new PIXI.Container();
-    clueBar.position.set(12, 11);
-    clueBar.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, clueW, clueH, 20, {
-      fill: 0xFFFDF7, alpha: 0.95, borderColor: 0xE2B467, borderWidth: 1.8,
-    }));
-
-    const bookIco = makeStickerSprite(RECIPE_LAB_ASSETS.notebook, 44, 44, true);
-    bookIco.position.set(30, clueH / 2);
-
-    const hintStr = nextUndiscovered
-      ? nextUndiscovered.hint
-      : '14款传世秘方已全数破译！重复调配可精进至满阶 Lv.5';
-    const hintTxt = makeText(hintStr, 15, COLORS.ink, true);
-    hintTxt.style.wordWrap = true;
-    hintTxt.style.wordWrapWidth = clueW - 168;
-    hintTxt.style.breakWords = true;
-    hintTxt.style.lineHeight = 20;
-    hintTxt.anchor.set(0, 0.5);
-    hintTxt.position.set(58, clueH / 2);
-
-    const progPill = new PIXI.Graphics()
-      .beginFill(0xFCEBD2, 1)
-      .lineStyle(1.4, 0xDFB870, 1)
-      .drawRoundedRect(clueW - 104, 10, 94, 34, 17)
-      .endFill();
-    const progTxt = makeText(`秘方 ${sigSolved}/14`, 14, COLORS.roseDeep, true);
-    progTxt.anchor.set(0.5);
-    progTxt.position.set(clueW - 57, 27);
-
-    clueBar.addChild(bookIco, hintTxt, progPill, progTxt);
-    clueBar.eventMode = 'static';
-    clueBar.cursor = 'pointer';
-    clueBar.on('pointertap', () => {
+    // 左 2：图鉴浮角
+    const codexW = 136;
+    const codexPill = this._makeFrostedPill(codexW, pillH, 0xFFFDF8);
+    codexPill.position.set(PAGE_PAD + shopW + 10, top + 4);
+    const cIco = makeStickerSprite(RECIPE_LAB_ASSETS.notebook, 30, 30, true);
+    cIco.position.set(22, pillH / 2);
+    const cLbl = makeText(`图鉴 ${ownedCount}`, 16, COLORS.ink, true);
+    cLbl.anchor.set(0, 0.5);
+    cLbl.position.set(42, pillH / 2);
+    codexPill.addChild(cIco, cLbl);
+    codexPill.on('pointertap', () => {
       AudioManager.play('ui_click');
       this._tab = 'codex';
-      this._codexFilter = nextUndiscovered ? 'locked' : 'all';
       this.rebuild();
     });
-    stage.addChild(clueBar);
 
-    // 桌面中央：三座雕金白瓷食材托盘 + 黄金加号 + 右侧成品揭晓圆台
-    const tableCenterY = 66 + (h - 66) * 0.52;
-    const baseDef = RECIPE_BASES.find((b) => b.id === this._selBase) ?? RECIPE_BASES[0];
-    const soulDef = RECIPE_SOULS.find((s) => s.id === this._selSoul) ?? RECIPE_SOULS[0];
-    const hypeDef = RECIPE_HYPES.find((p) => p.id === this._selHype) ?? RECIPE_HYPES[0];
+    // 右侧：灵感余量 + 快捷加号（清爽不挤字！）
+    const inspW = 166;
+    const inspPill = this._makeFrostedPill(inspW, pillH, 0xFFFDF8);
+    inspPill.position.set(W - PAGE_PAD - inspW, top + 4);
+    const starIco = makeStickerSprite(ICONS.questStar, 30, 30, true);
+    starIco.position.set(22, pillH / 2);
+    const inspNum = makeNumText(`灵感 ${save.inspiration ?? 0}`, 18, COLORS.roseDeep);
+    inspNum.anchor.set(0, 0.5);
+    inspNum.position.set(42, pillH / 2);
 
-    const slots: { kind: SlotKind; stepTag: string; def: IngredientDef; cx: number }[] = [
-      { kind: 'base', stepTag: '① 基底', def: baseDef, cx: 82 },
-      { kind: 'soul', stepTag: '② 风味', def: soulDef, cx: 230 },
-      { kind: 'hype', stepTag: '③ 造势', def: hypeDef, cx: 378 },
-    ];
-
-    slots.forEach(({ kind, stepTag, def, cx }, idx) => {
-      const on = this._activeSlot === kind;
-      const ped = new PIXI.Container();
-      ped.position.set(cx, tableCenterY);
-
-      // 瓷盘与选中光环
-      const plate = new PIXI.Graphics();
-      if (on) {
-        plate.beginFill(0xFFE3D8, 0.72).drawCircle(0, -6, 56).endFill();
-      }
-      plate.lineStyle(on ? 3.2 : 2.2, on ? COLORS.rose : 0xDFB870, 1)
-        .beginFill(0xFFFDF8, 0.97)
-        .drawCircle(0, -6, 49)
-        .endFill()
-        .lineStyle(1.2, 0xF1DEC0, 0.9)
-        .drawCircle(0, -6, 41);
-
-      const stepPill = new PIXI.Graphics()
-        .beginFill(on ? COLORS.rose : 0xEFE1CA, 1)
-        .drawRoundedRect(-36, -68, 72, 22, 11)
-        .endFill();
-      const stepTxt = makeText(stepTag, 13, on ? 0xFFFFFF : COLORS.inkSoft, true);
-      stepTxt.anchor.set(0.5);
-      stepTxt.position.set(0, -57);
-
-      const ico = makeStickerSprite(ingredientIconPath(def.id), 82, 82, true);
-      ico.position.set(0, -8);
-
-      const nameBg = drawCreamCard(new PIXI.Graphics(), -60, 42, 120, 30, 15, {
-        fill: on ? 0xFFF2EA : 0xFFFDF9,
-        borderColor: on ? COLORS.rose : 0xDFB870,
-        borderWidth: on ? 2.0 : 1.4,
-      });
-      const nameTxt = makeText(def.name, 14, on ? COLORS.roseDeep : COLORS.ink, true);
-      nameTxt.anchor.set(0.5);
-      nameTxt.position.set(0, 57);
-      if (nameTxt.width > 106) nameTxt.scale.set(106 / nameTxt.width);
-
-      ped.addChild(plate, ico, stepPill, stepTxt, nameBg, nameTxt);
-      ped.hitArea = new PIXI.Rectangle(-64, -72, 128, 148);
-      ped.eventMode = 'static';
-      ped.cursor = 'pointer';
-      ped.on('pointertap', () => {
-        AudioManager.play('ui_click');
-        this._activeSlot = kind;
-        this.rebuild();
-      });
-
-      if (this._bounceSlot === kind) {
-        ped.scale.set(0.84);
-        TweenManager.to({ target: ped.scale, props: { x: 1, y: 1 }, duration: 0.24, ease: Ease.easeOutBack });
-      }
-
-      stage.addChild(ped);
-
-      if (idx < 2) {
-        const plusX = cx + 74;
-        const plusBg = new PIXI.Graphics()
-          .beginFill(0xFFF6E2, 0.95)
-          .lineStyle(1.6, 0xDFB870, 1)
-          .drawCircle(plusX, tableCenterY - 6, 13)
-          .endFill();
-        const plusTxt = makeText('+', 19, COLORS.goldDeep, true);
-        plusTxt.anchor.set(0.5);
-        plusTxt.position.set(plusX, tableCenterY - 7);
-        stage.addChild(plusBg, plusTxt);
-      }
-    });
-    this._bounceSlot = null;
-
-    // 合成导向金箭
-    const arrowX = 464;
-    const arrowBg = new PIXI.Graphics()
-      .beginFill(0xFFF2DA, 0.96)
-      .lineStyle(1.8, 0xDFB870, 1)
-      .drawCircle(arrowX, tableCenterY - 6, 16)
+    const plusBtn = new PIXI.Graphics()
+      .beginFill(0xEBB958, 1)
+      .drawCircle(inspW - 22, pillH / 2, 15)
       .endFill();
-    const arrowTxt = makeText('▸', 20, COLORS.roseDeep, true);
-    arrowTxt.anchor.set(0.5);
-    arrowTxt.position.set(arrowX + 1, tableCenterY - 6.5);
-    stage.addChild(arrowBg, arrowTxt);
+    const plusTxt = makeText('+', 20, 0x5C3A16, true);
+    plusTxt.anchor.set(0.5);
+    plusTxt.position.set(inspW - 22, pillH / 2 - 1);
+    inspPill.addChild(starIco, inspNum, plusBtn, plusTxt);
+    inspPill.on('pointertap', () => this._doBuyInspiration());
 
-    // 右侧大号成品 / 鎏金神秘餐盖展示台
+    this._craftWrap.addChild(shopPill, codexPill, inspPill);
+  }
+
+  private _makeFrostedPill(w: number, h: number, fill: number): PIXI.Container {
+    const c = new PIXI.Container();
+    const g = new PIXI.Graphics()
+      .beginFill(0x6E4F28, 0.08)
+      .drawRoundedRect(0, 3, w, h, h / 2)
+      .endFill()
+      .beginFill(fill, 0.92)
+      .drawRoundedRect(0, 0, w, h, h / 2)
+      .endFill();
+    c.addChild(g);
+    c.hitArea = new PIXI.Rectangle(-4, -4, w + 8, h + 8);
+    c.eventMode = 'static';
+    c.cursor = 'pointer';
+    c.on('pointerdown', () => c.scale.set(0.95));
+    const up = (): void => { c.scale.set(1); };
+    c.on('pointerup', up);
+    c.on('pointerupoutside', up);
+    return c;
+  }
+
+  /** 阳光工坊正中央视觉 C 位：超大成品/鎏金餐盖 + 一目了然的名称与核心增益 */
+  private _buildHeroCenterpiece(cx: number, dishY: number, maxBottomY: number): void {
+    const save = GameState.save;
     const comboKey = makeComboKey(this._selBase, this._selSoul, this._selHype);
     const knownLv = save.discoveredRecipes[comboKey] ?? 0;
     const knownRecipe = knownLv > 0 ? resolveRecipe(comboKey, knownLv) : null;
 
-    const resX = 590;
-    const resWrap = new PIXI.Container();
-    resWrap.position.set(resX, tableCenterY);
+    const dishSz = Math.min(204, Math.max(166, Math.round((maxBottomY - dishY + 72) * 0.92)));
 
-    const resHalo = new PIXI.Graphics()
-      .beginFill(knownRecipe ? 0xFFF4D6 : 0xFFE9DF, 0.72)
-      .drawCircle(0, -8, 70)
+    // 柔和阳光底座光晕（零描边框！）
+    const aura = new PIXI.Graphics()
+      .beginFill(knownRecipe ? 0xFFF4D4 : 0xFFE9DF, 0.44)
+      .drawCircle(cx, dishY, dishSz * 0.62)
       .endFill()
-      .lineStyle(3.0, knownRecipe ? 0xDF9E38 : COLORS.rose, 1)
-      .beginFill(0xFFFDF8, 0.98)
-      .drawCircle(0, -8, 62)
-      .endFill()
-      .lineStyle(1.4, 0xF3DFB8, 1)
-      .drawCircle(0, -8, 53);
-    drawDiamondStar(resHalo, -58, -54, 6.5, 0xEBB958, 0.95);
-    drawDiamondStar(resHalo, 60, -48, 5.5, 0xE46C5E, 0.9);
-    resWrap.addChild(resHalo);
+      .beginFill(0xFFFDF8, 0.68)
+      .drawCircle(cx, dishY, dishSz * 0.48)
+      .endFill();
+    drawDiamondStar(aura, cx - dishSz * 0.56, dishY - dishSz * 0.34, 7, 0xEBB958, 0.92);
+    drawDiamondStar(aura, cx + dishSz * 0.54, dishY - dishSz * 0.26, 5.5, 0xE46C5E, 0.85);
+    this._craftWrap.addChild(aura);
 
-    const floatDish = new PIXI.Container();
-    floatDish.position.set(0, -10);
-    const dishPath = knownRecipe ? recipeIconPath(comboKey) : RECIPE_LAB_ASSETS.mysteryCloche;
-    floatDish.addChild(makeStickerSprite(dishPath, 118, 118, true));
-    resWrap.addChild(floatDish);
-    this._clocheNode = floatDish;
-    this._clocheBaseY = -10;
+    // 悬浮成品 / 神秘餐盖
+    const floatNode = new PIXI.Container();
+    floatNode.position.set(cx, dishY);
+    const artPath = knownRecipe ? recipeIconPath(comboKey) : RECIPE_LAB_ASSETS.mysteryCloche;
+    const dishSp = makeStickerSprite(artPath, dishSz, dishSz, true);
+    floatNode.addChild(dishSp);
 
-    // 成品顶部角标（品阶 或 待揭晓）
-    if (knownRecipe) {
-      const gc = GRADE_COLORS[knownRecipe.grade];
-      const badge = new PIXI.Graphics()
-        .lineStyle(1.6, 0xFFF7E0, 1)
-        .beginFill(gc.bg, 1)
-        .drawRoundedRect(-56, -76, 112, 26, 13)
-        .endFill();
-      const bTxt = makeText(`${knownRecipe.grade}级 · Lv.${knownLv}`, 14, gc.text, true);
-      bTxt.anchor.set(0.5);
-      bTxt.position.set(0, -63);
-      resWrap.addChild(badge, bTxt);
-    } else {
-      const badge = new PIXI.Graphics()
-        .lineStyle(1.6, 0xFFF7E0, 1)
-        .beginFill(COLORS.rose, 1)
-        .drawRoundedRect(-56, -76, 112, 26, 13)
-        .endFill();
-      const bTxt = makeText('未知新配方', 14, 0xFFFFFF, true);
-      bTxt.anchor.set(0.5);
-      bTxt.position.set(0, -63);
-      resWrap.addChild(badge, bTxt);
-    }
+    // 柔和椭圆倒影贴于大理石下方
+    const shadow = new PIXI.Graphics()
+      .beginFill(0x8C6B47, 0.14)
+      .drawEllipse(cx, dishY + dishSz * 0.44, dishSz * 0.34, 9)
+      .endFill();
+    this._craftWrap.addChild(shadow, floatNode);
+    this._heroDishNode = floatNode;
+    this._heroDishBaseY = dishY;
 
-    const resNameBg = drawCreamCard(new PIXI.Graphics(), -88, 42, 176, 32, 16, {
-      fill: knownRecipe ? 0xFFF9EC : 0xFFF1EA,
-      borderColor: knownRecipe ? 0xDFB870 : COLORS.rose,
-      borderWidth: 1.8,
-    });
-    const resLabel = knownRecipe ? knownRecipe.name : '首创出炉送玫瑰';
-    const resNameTxt = makeText(resLabel, 15, knownRecipe ? COLORS.ink : COLORS.roseDeep, true);
-    resNameTxt.anchor.set(0.5);
-    resNameTxt.position.set(0, 58);
-    if (resNameTxt.width > 160) resNameTxt.scale.set(160 / resNameTxt.width);
-    resWrap.addChild(resNameBg, resNameTxt);
-
-    resWrap.eventMode = 'static';
-    resWrap.cursor = 'pointer';
-    resWrap.on('pointertap', () => {
+    floatNode.hitArea = new PIXI.Rectangle(-dishSz * 0.55, -dishSz * 0.55, dishSz * 1.1, dishSz * 1.1);
+    floatNode.eventMode = 'static';
+    floatNode.cursor = 'pointer';
+    floatNode.on('pointertap', () => {
+      AudioManager.play('ui_click');
       if (knownRecipe) {
-        AudioManager.play('ui_click');
         void showRecipeRevealModal({
           recipe: knownRecipe,
           isNew: false,
           rosesGained: 0,
           autoShopId: this._findEquippedShop(comboKey),
-        }).then((goCodex) => {
-          if (goCodex) {
-            this._tab = 'codex';
-            this.rebuild();
-          }
         });
       } else {
-        ToastManager.show('点击底部「开炉调配爆品」即可揭晓神秘餐盖下的新品！');
+        ToastManager.show('点底部「开炉研发新品」即可揭晓神秘餐盖下的镇店佳作！');
       }
     });
 
-    stage.addChild(resWrap);
-    this._craftWrap.addChild(stage);
+    // 成品正下方：无框高对比大排版（菜名 + 唯一核心大增益）
+    const titleY = Math.min(maxBottomY - 40, dishY + dishSz * 0.5 + 18);
+
+    if (knownRecipe) {
+      const titleRow = new PIXI.Container();
+      const gs = GRADE_STYLE[knownRecipe.grade];
+      const gPillW = knownRecipe.grade === 'SS' ? 52 : 40;
+      const gBg = new PIXI.Graphics()
+        .beginFill(gs.bg, 1)
+        .drawRoundedRect(0, -15, gPillW, 30, 15)
+        .endFill();
+      const gTxt = makeDisplayText(gs.label, 17, 0xFFFFFF, gs.stroke, 2.2);
+      gTxt.anchor.set(0.5);
+      gTxt.position.set(gPillW / 2, 0);
+
+      const nameTxt = makeText(knownRecipe.name, 28, COLORS.ink, true);
+      this._addSoftHalo(nameTxt);
+      nameTxt.anchor.set(0, 0.5);
+      nameTxt.position.set(gPillW + 10, 0);
+
+      const lvTxt = makeNumText(`Lv.${knownLv}`, 19, COLORS.goldDeep);
+      this._addSoftHalo(lvTxt);
+      lvTxt.anchor.set(0, 0.5);
+      lvTxt.position.set(gPillW + 10 + nameTxt.width + 10, 1);
+
+      const totalW = gPillW + 10 + nameTxt.width + 10 + lvTxt.width;
+      titleRow.addChild(gBg, gTxt, nameTxt, lvTxt);
+      titleRow.position.set(cx - totalW / 2, titleY);
+      this._craftWrap.addChild(titleRow);
+
+      const effTxt = makeText(`${formatRecipeBuff(knownRecipe)}  ·  客单 +15%`, 19, COLORS.roseDeep, true);
+      this._addSoftHalo(effTxt);
+      effTxt.anchor.set(0.5);
+      effTxt.position.set(cx, titleY + 34);
+      this._craftWrap.addChild(effTxt);
+    } else {
+      const nameTxt = makeText('神秘待揭晓配方', 27, COLORS.ink, true);
+      this._addSoftHalo(nameTxt);
+      nameTxt.anchor.set(0.5);
+      nameTxt.position.set(cx, titleY);
+
+      const subTxt = makeText('首次开炉必赠心动玫瑰 · 选好三料即刻研发', 17, COLORS.roseDeep, true);
+      this._addSoftHalo(subTxt);
+      subTxt.anchor.set(0.5);
+      subTxt.position.set(cx, titleY + 33);
+      this._craftWrap.addChild(nameTxt, subTxt);
+    }
   }
 
-  private _buildCategoryBar(x: number, y: number, w: number, h: number): void {
-    const gap = 12;
-    const tabW = Math.floor((w - gap * 2) / 3);
-    const cats: { kind: SlotKind; title: string; selId: string }[] = [
-      { kind: 'base', title: '1. 核心基底', selId: this._selBase },
-      { kind: 'soul', title: '2. 灵魂风味', selId: this._selSoul },
-      { kind: 'hype', title: '3. 破圈造势', selId: this._selHype },
-    ];
+  private _addSoftHalo(t: PIXI.Text): void {
+    t.style.stroke = 0xFFFDF8;
+    t.style.strokeThickness = 4;
+    t.style.lineJoin = 'round';
+  }
 
-    cats.forEach((cat, idx) => {
-      const on = this._activeSlot === cat.kind;
-      const node = new PIXI.Container();
-      node.position.set(x + idx * (tabW + gap), y);
+  /** 大理石台面三枚唯一交互食材槽（选中态微微浮起 + 珊瑚柔环，零冗余双排 Tab） */
+  private _buildMarblePedestals(xs: number[], centerY: number): void {
+    const baseDef = RECIPE_BASES.find((b) => b.id === this._selBase) ?? RECIPE_BASES[0];
+    const soulDef = RECIPE_SOULS.find((s) => s.id === this._selSoul) ?? RECIPE_SOULS[0];
+    const hypeDef = RECIPE_HYPES.find((p) => p.id === this._selHype) ?? RECIPE_HYPES[0];
+    const defs: IngredientDef[] = [baseDef, soulDef, hypeDef];
 
-      const spec = on
-        ? { path: UI_SLICES.btnSmCoral, pad2x: 14, left2x: 88, top2x: 68, right2x: 88, bottom2x: 68 }
-        : { path: UI_SLICES.btnMdCream, pad2x: 12, left2x: 102, top2x: 70, right2x: 102, bottom2x: 70 };
-      node.addChild(createNineSlice2x(spec, tabW, h, false));
+    SLOT_META.forEach((slot, idx) => {
+      const def = defs[idx];
+      const on = this._activeSlot === slot.kind;
+      const cx = xs[idx];
 
-      const icoRing = new PIXI.Graphics()
-        .beginFill(0xFFFDF8, on ? 0.95 : 0.85)
-        .drawCircle(32, h / 2, 19)
+      const ped = new PIXI.Container();
+      ped.position.set(cx, centerY + (on ? -6 : 0));
+
+      const r = on ? 46 : 40;
+      const disc = new PIXI.Graphics();
+      // 轻柔桌面投影
+      disc.beginFill(0x7C5934, on ? 0.14 : 0.08)
+        .drawEllipse(0, r - 2, r * 0.78, 8)
         .endFill();
-      const ico = makeStickerSprite(ingredientIconPath(cat.selId), 34, 34, true);
-      ico.position.set(32, h / 2);
+      if (on) {
+        disc.beginFill(0xFFDCD0, 0.58)
+          .drawCircle(0, -4, r + 8)
+          .endFill()
+          .lineStyle(3, COLORS.rose, 1)
+          .beginFill(0xFFFDF9, 0.98)
+          .drawCircle(0, -4, r)
+          .endFill();
+      } else {
+        disc.beginFill(0xFFFDF8, 0.9)
+          .drawCircle(0, -4, r)
+          .endFill();
+      }
 
-      const txt = on
-        ? makeDisplayText(cat.title, 18, 0xFFFFFF, 0x8C322B, 2.8)
-        : makeText(cat.title, 18, COLORS.ink, true);
-      txt.anchor.set(0.5);
-      txt.position.set(38 + (tabW - 44) / 2, h / 2 - 0.5);
+      const ico = makeStickerSprite(ingredientIconPath(def.id), on ? 78 : 68, on ? 78 : 68, true);
+      ico.position.set(0, -4);
 
-      node.addChild(icoRing, ico, txt);
-      node.eventMode = 'static';
-      node.cursor = 'pointer';
-      node.on('pointertap', () => {
-        if (this._activeSlot === cat.kind) return;
+      // 槽位步骤轻签（左上角极小圆标，清晰不挡图）
+      const tagBg = new PIXI.Graphics()
+        .beginFill(on ? COLORS.rose : 0xEFE1CB, 0.96)
+        .drawRoundedRect(-30, -r - 12, 60, 22, 11)
+        .endFill();
+      const tagTxt = makeText(`${slot.num}${slot.short}`, 13, on ? 0xFFFFFF : COLORS.inkSoft, true);
+      tagTxt.anchor.set(0.5);
+      tagTxt.position.set(0, -r - 1);
+
+      // 食材名直接浮于圆托下方（无描边框！）
+      const nameTxt = makeText(def.name, 16, on ? COLORS.roseDeep : COLORS.ink, true);
+      this._addSoftHalo(nameTxt);
+      nameTxt.anchor.set(0.5);
+      nameTxt.position.set(0, r + 13);
+      if (nameTxt.width > 158) nameTxt.scale.set(158 / nameTxt.width);
+
+      ped.addChild(disc, ico, tagBg, tagTxt, nameTxt);
+      ped.hitArea = new PIXI.Rectangle(-74, -r - 18, 148, r * 2 + 44);
+      ped.eventMode = 'static';
+      ped.cursor = 'pointer';
+      ped.on('pointertap', () => {
         AudioManager.play('ui_click');
-        this._activeSlot = cat.kind;
+        if (this._activeSlot === slot.kind) return;
+        this._activeSlot = slot.kind;
         this.rebuild();
       });
-      this._craftWrap.addChild(node);
+
+      if (this._bounceSlot === slot.kind) {
+        ped.scale.set(0.84);
+        TweenManager.to({ target: ped.scale, props: { x: 1, y: 1 }, duration: 0.24, ease: Ease.easeOutBack });
+      }
+      this._craftWrap.addChild(ped);
+
+      if (idx < 2) {
+        const plusX = (xs[idx] + xs[idx + 1]) / 2;
+        const plus = makeText('+', 24, COLORS.goldDeep, true);
+        this._addSoftHalo(plus);
+        plus.anchor.set(0.5);
+        plus.position.set(plusX, centerY - 6);
+        this._craftWrap.addChild(plus);
+      }
     });
+    this._bounceSlot = null;
   }
 
-  private _buildIngredientShowcase(x: number, y: number, w: number, availH: number): void {
+  /** 挑选一条当前最适合引导玩家的未破译传世秘方（优先挑 3 原料全已解锁的！） */
+  private _pickGuidedSignature(): SignatureRecipeDef | null {
+    const save = GameState.save;
+    const undiscovered = SIGNATURE_RECIPES.filter((r) => !(save.discoveredRecipes[r.comboKey] > 0));
+    if (undiscovered.length === 0) return null;
+    const ready = undiscovered.find((sig) => {
+      const triple = findIngredients(sig.comboKey);
+      return Boolean(triple && triple.every((ing) => save.netWorth >= ing.unlockNetWorth));
+    });
+    return ready ?? undiscovered[0];
+  }
+
+  /** 抽屉头部：清晰当前步骤名 + 极简一行秘方线索与「一键备料」链接（无框！） */
+  private _buildDrawerHeader(y: number, guidedSig: SignatureRecipeDef | null): number {
+    const W = Game.logicWidth;
+    const save = GameState.save;
+    const activeMeta = SLOT_META.find((s) => s.kind === this._activeSlot) ?? SLOT_META[0];
+    const stepIdx = this._activeSlot === 'base' ? 1 : this._activeSlot === 'soul' ? 2 : 3;
+
+    const titleTxt = makeText(`${activeMeta.title}`, 23, COLORS.ink, true);
+    titleTxt.anchor.set(0, 0.5);
+    titleTxt.position.set(28, y + 18);
+
+    const stepBadge = makeText(`${stepIdx}/3`, 18, COLORS.rose, true);
+    stepBadge.anchor.set(0, 0.5);
+    stepBadge.position.set(28 + titleTxt.width + 10, y + 19);
+    this._craftWrap.addChild(titleTxt, stepBadge);
+
+    // 右侧动作链接：若当前推荐秘方三料均已解锁，允许一键备料省心试制；否则一键进图鉴看秘方
+    const guidedTriple = guidedSig ? findIngredients(guidedSig.comboKey) : null;
+    const canQuickFill = Boolean(
+      guidedSig
+      && guidedTriple
+      && guidedTriple.every((ing) => save.netWorth >= ing.unlockNetWorth),
+    );
+    const alreadyFilled = Boolean(
+      guidedTriple
+      && guidedTriple[0].id === this._selBase
+      && guidedTriple[1].id === this._selSoul
+      && guidedTriple[2].id === this._selHype,
+    );
+
+    const linkLabel = canQuickFill && !alreadyFilled
+      ? '一键填秘方 ›'
+      : '全部秘方 ›';
+    const linkNode = new PIXI.Container();
+    const linkTxt = makeText(linkLabel, 17, canQuickFill && !alreadyFilled ? COLORS.roseDeep : COLORS.goldDeep, true);
+    linkTxt.anchor.set(1, 0.5);
+    linkTxt.position.set(W - 28, y + 18);
+    linkNode.addChild(linkTxt);
+    linkNode.hitArea = new PIXI.Rectangle(W - 28 - linkTxt.width - 14, y, linkTxt.width + 28, 38);
+    linkNode.eventMode = 'static';
+    linkNode.cursor = 'pointer';
+    linkNode.on('pointertap', () => {
+      AudioManager.play('ui_click');
+      if (canQuickFill && !alreadyFilled && guidedTriple) {
+        this._selBase = guidedTriple[0].id;
+        this._selSoul = guidedTriple[1].id;
+        this._selHype = guidedTriple[2].id;
+        this._bounceSlot = this._activeSlot;
+        ToastManager.show('已按外婆手札备齐三料，点击下方「开炉研发新品」！', 'success');
+        this.rebuild();
+      } else {
+        this._tab = 'codex';
+        this._codexTab = 'signatures';
+        this.rebuild();
+      }
+    });
+    this._craftWrap.addChild(linkNode);
+
+    // 第二行：极简秘方线索单行提示（已命中的原料直接绿勾高亮！）
+    const clueY = y + 48;
+    if (guidedSig && guidedTriple) {
+      const row = new PIXI.Container();
+      row.position.set(28, clueY);
+      const book = makeStickerSprite(RECIPE_LAB_ASSETS.notebook, 24, 24, true);
+      book.position.set(12, 0);
+      row.addChild(book);
+
+      let cx = 30;
+      const prefix = makeText('手札线索：', 16, COLORS.inkSoft, true);
+      prefix.anchor.set(0, 0.5);
+      prefix.position.set(cx, 0);
+      row.addChild(prefix);
+      cx += prefix.width;
+
+      const selectedIds = [this._selBase, this._selSoul, this._selHype];
+      guidedTriple.forEach((ing, i) => {
+        const matched = selectedIds[i] === ing.id;
+        const locked = save.netWorth < ing.unlockNetWorth;
+        const t = makeText(
+          matched ? `✓${ing.name}` : ing.name,
+          16,
+          matched ? COLORS.mint : locked ? COLORS.inkMuted : COLORS.ink,
+          matched || i === stepIdx - 1,
+        );
+        t.anchor.set(0, 0.5);
+        t.position.set(cx, 0);
+        row.addChild(t);
+        cx += t.width;
+        if (i < 2) {
+          const sep = makeText(' + ', 15, COLORS.inkMuted);
+          sep.anchor.set(0, 0.5);
+          sep.position.set(cx, 0);
+          row.addChild(sep);
+          cx += sep.width;
+        }
+      });
+
+      const maxRowW = W - 56;
+      if (cx > maxRowW) row.scale.set(maxRowW / cx);
+      this._craftWrap.addChild(row);
+    } else {
+      const doneTxt = makeText('✦ 14 款传世秘方已全数破译，自由组合可精进至满阶 Lv.5', 16, COLORS.goldDeep, true);
+      doneTxt.anchor.set(0, 0.5);
+      doneTxt.position.set(28, clueY);
+      this._craftWrap.addChild(doneTxt);
+    }
+
+    return 66;
+  }
+
+  /** 去框 3×2 大图食材陈列格：只给当前选中项轻柔蜜桃底与细珊瑚圈，其余零边框极清爽 */
+  private _buildFramelessIngredientGrid(y: number, availH: number, guidedSig: SignatureRecipeDef | null): void {
+    const W = Game.logicWidth;
     const save = GameState.save;
     const pool = this._activeSlot === 'base'
       ? RECIPE_BASES
@@ -755,166 +763,522 @@ export class RecipeLabSheet extends Page {
         ? this._selSoul
         : this._selHype;
 
-    const gapX = 14;
-    const gapY = 14;
-    const cardW = Math.floor((w - gapX * 2) / 3);
-    const cardH = Math.max(156, Math.min(288, Math.floor((availH - gapY) / 2)));
-    const totalGridH = cardH * 2 + gapY;
-    const startY = y + Math.max(0, Math.floor((availH - totalGridH) / 2));
+    const guidedTriple = guidedSig ? findIngredients(guidedSig.comboKey) : null;
+    const guidedTargetId = guidedTriple
+      ? (this._activeSlot === 'base' ? guidedTriple[0].id : this._activeSlot === 'soul' ? guidedTriple[1].id : guidedTriple[2].id)
+      : null;
+
+    const padX = 24;
+    const gapX = 12;
+    const gapY = 10;
+    const cellW = Math.floor((W - padX * 2 - gapX * 2) / 3);
+    const cellH = Math.max(154, Math.min(238, Math.floor((availH - gapY) / 2)));
+    const startY = y + Math.max(0, Math.floor((availH - (cellH * 2 + gapY)) / 2));
 
     pool.forEach((item, idx) => {
       const col = idx % 3;
       const row = Math.floor(idx / 3);
       const unlocked = save.netWorth >= item.unlockNetWorth;
       const active = item.id === selectedId;
+      const isClueMatch = unlocked && !active && item.id === guidedTargetId;
 
-      const card = new PIXI.Container();
-      card.position.set(x + col * (cardW + gapX), startY + row * (cardH + gapY));
+      const cell = new PIXI.Container();
+      cell.position.set(padX + col * (cellW + gapX), startY + row * (cellH + gapY));
 
-      const slicePath = !unlocked
-        ? UI_SLICES.cardGridLocked
-        : active
-          ? UI_SLICES.cardGridReady
-          : UI_SLICES.cardGridUnlocked;
-      card.addChild(
-        createNineSlice2x(
-          { path: slicePath, pad2x: 12, left2x: 76, top2x: 76, right2x: 76, bottom2x: 76 },
-          cardW,
-          cardH,
-          false,
-        ),
-      );
+      // 仅当前选中项带柔和底色与细圈；未选中彻底去框，视线零干扰！
+      if (active) {
+        const bg = new PIXI.Graphics()
+          .lineStyle(2.4, COLORS.rose, 1)
+          .beginFill(0xFFF1E9, 0.96)
+          .drawRoundedRect(0, 0, cellW, cellH, 24)
+          .endFill();
+        cell.addChild(bg);
+      }
 
-      // 插画圆形柔光底盘 + 大尺寸精致食材小图
-      const artCenterY = Math.round(cardH * 0.39);
-      const haloR = Math.min(64, Math.round(cardH * 0.25));
-      const halo = new PIXI.Graphics()
-        .beginFill(active ? 0xFFE8DC : 0xFFF7E8, unlocked ? 0.92 : 0.55)
-        .lineStyle(1.6, active ? COLORS.rose : 0xECD3A2, unlocked ? 0.95 : 0.45)
-        .drawCircle(cardW / 2, artCenterY, haloR)
+      const artCenterY = Math.round(cellH * 0.40);
+      const discR = Math.min(58, Math.round(cellH * 0.255));
+      const disc = new PIXI.Graphics()
+        .beginFill(active ? 0xFFE5D8 : unlocked ? 0xFAF1E2 : 0xEFE8DC, unlocked ? 0.95 : 0.7)
+        .drawCircle(cellW / 2, artCenterY, discR)
         .endFill();
-      card.addChild(halo);
+      cell.addChild(disc);
 
-      const iconSize = Math.min(132, Math.round(cardH * 0.50));
-      const ico = makeStickerSprite(ingredientIconPath(item.id), iconSize, iconSize, true);
-      ico.position.set(cardW / 2, artCenterY);
+      const iconSz = Math.min(118, Math.round(cellH * 0.50));
+      const ico = makeStickerSprite(ingredientIconPath(item.id), iconSz, iconSz, true);
+      ico.position.set(cellW / 2, artCenterY);
       if (!unlocked) {
         applyGray(ico);
-        ico.alpha = 0.50;
+        ico.alpha = 0.45;
       }
-      card.addChild(ico);
+      cell.addChild(ico);
 
-      // 左上角品质星级
-      const starsStr = '★'.repeat(Math.max(1, item.affinity - 1));
-      const starBadge = makeText(starsStr, 14, unlocked ? 0xD8962E : COLORS.inkMuted, true);
-      starBadge.position.set(14, 11);
-      card.addChild(starBadge);
+      // 仅高阶稀缺原料（affinity >= 3）左上轻点金星，普通原料留白减噪
+      if (item.affinity >= 3) {
+        const stars = makeText('★'.repeat(item.affinity - 1), 15, unlocked ? 0xD8962E : COLORS.inkMuted, true);
+        stars.position.set(14, 10);
+        cell.addChild(stars);
+      }
 
-      // 右上角状态章（已选 或 锁头）
-      if (active && unlocked) {
-        const onPill = new PIXI.Graphics()
+      // 右上极简状态点（选中对勾 / 秘方推荐点 / 锁定图标）
+      if (active) {
+        const ck = new PIXI.Graphics()
           .beginFill(COLORS.rose, 1)
-          .drawRoundedRect(cardW - 76, 10, 64, 24, 12)
+          .drawCircle(cellW - 22, 22, 13)
           .endFill();
-        const onTxt = makeText('已入盘', 13, 0xFFFFFF, true);
-        onTxt.anchor.set(0.5);
-        onTxt.position.set(cardW - 44, 22);
-        card.addChild(onPill, onTxt);
+        const ckTxt = makeText('✓', 16, 0xFFFFFF, true);
+        ckTxt.anchor.set(0.5);
+        ckTxt.position.set(cellW - 22, 22);
+        cell.addChild(ck, ckTxt);
+      } else if (isClueMatch) {
+        const clueTag = new PIXI.Graphics()
+          .beginFill(0xEBB958, 1)
+          .drawRoundedRect(cellW - 58, 10, 48, 22, 11)
+          .endFill();
+        const clueTxt = makeText('秘方', 13, 0x5A3912, true);
+        clueTxt.anchor.set(0.5);
+        clueTxt.position.set(cellW - 34, 21);
+        cell.addChild(clueTag, clueTxt);
       } else if (!unlocked) {
-        const lockIco = makeStickerSprite(ICONS.lock, 34, 34, true);
-        lockIco.position.set(cardW - 28, 26);
-        card.addChild(lockIco);
+        const lock = makeStickerSprite(ICONS.lock, 30, 30, true);
+        lock.position.set(cellW - 24, 24);
+        cell.addChild(lock);
       }
 
-      // 名称 + 底部词条胶囊
-      const nameY = cardH - 54;
+      // 仅两行清爽大字（彻底删除多余前缀词与底部胶囊边框！）
+      const nameY = cellH - 46;
       const nameTxt = makeText(
         item.name,
-        19,
+        20,
         unlocked ? (active ? COLORS.roseDeep : COLORS.ink) : COLORS.inkMuted,
         true,
       );
       nameTxt.anchor.set(0.5);
-      nameTxt.position.set(cardW / 2, nameY);
-      if (nameTxt.width > cardW - 22) nameTxt.scale.set((cardW - 22) / nameTxt.width);
-      card.addChild(nameTxt);
+      nameTxt.position.set(cellW / 2, nameY);
+      if (nameTxt.width > cellW - 14) nameTxt.scale.set((cellW - 14) / nameTxt.width);
+      cell.addChild(nameTxt);
 
-      const pillW = cardW - 24;
-      const pillH = 28;
-      const pillY = cardH - 34;
-      const pillBg = new PIXI.Graphics()
-        .beginFill(active ? 0xFDE5DC : unlocked ? 0xF9EFE0 : 0xE5DDD0, 0.95)
-        .drawRoundedRect(12, pillY, pillW, pillH, 14)
-        .endFill();
-      const subStr = unlocked
-        ? `${item.tag} · ${SHORT_BUFF_TAG[item.buffBias]}`
-        : `身价 ¥${formatMoney(item.unlockNetWorth)} 解锁`;
-      const subTxt = makeText(subStr, 14, active ? COLORS.roseDeep : COLORS.inkSoft, active);
+      const subStr = unlocked ? SHORT_BUFF[item.buffBias] : `¥${formatMoney(item.unlockNetWorth)}解锁`;
+      const subTxt = makeText(subStr, 15, active ? COLORS.rose : unlocked ? COLORS.inkSoft : COLORS.inkMuted, active);
       subTxt.anchor.set(0.5);
-      subTxt.position.set(cardW / 2, pillY + pillH / 2);
-      if (subTxt.width > pillW - 14) subTxt.scale.set((pillW - 14) / subTxt.width);
-      card.addChild(pillBg, subTxt);
+      subTxt.position.set(cellW / 2, cellH - 20);
+      cell.addChild(subTxt);
 
-      card.hitArea = new PIXI.Rectangle(0, 0, cardW, cardH);
-      card.eventMode = 'static';
-      card.cursor = 'pointer';
-      card.on('pointertap', () => {
+      cell.hitArea = new PIXI.Rectangle(0, 0, cellW, cellH);
+      cell.eventMode = 'static';
+      cell.cursor = 'pointer';
+      cell.on('pointertap', () => {
         if (!unlocked) {
           ToastManager.show(`身价达到 ¥${formatMoney(item.unlockNetWorth)} 解锁「${item.name}」`);
           return;
         }
         AudioManager.play('ui_click');
         this._bounceSlot = this._activeSlot;
-        if (this._activeSlot === 'base') {
-          this._selBase = item.id;
-        } else if (this._activeSlot === 'soul') {
-          this._selSoul = item.id;
-        } else {
-          this._selHype = item.id;
-        }
+        if (this._activeSlot === 'base') this._selBase = item.id;
+        else if (this._activeSlot === 'soul') this._selSoul = item.id;
+        else this._selHype = item.id;
         this.rebuild();
       });
 
-      this._craftWrap.addChild(card);
+      this._craftWrap.addChild(cell);
     });
   }
 
-  private _buildCraftDock(x: number, y: number, w: number, h: number): void {
+  /** ==================== 镇店图鉴（极简高定画廊版） ==================== */
+  private _buildCodexGallery(top: number, bottom: number): void {
+    for (const c of this._codexHeader.removeChildren()) c.destroy({ children: true });
+    for (const c of this._codexScroll.content.removeChildren()) c.destroy({ children: true });
+
+    const W = Game.logicWidth;
+    const fullW = W - PAGE_PAD * 2;
     const save = GameState.save;
-    const dock = makeCouturePlaque(w, h, true, false);
-    dock.position.set(x, y);
-    this._craftWrap.addChild(dock);
+    const buffs = computeRecipeBuffs(save);
 
-    const comboKey = makeComboKey(this._selBase, this._selSoul, this._selHype);
-    const knownLv = save.discoveredRecipes[comboKey] ?? 0;
-    const knownRecipe = knownLv > 0 ? resolveRecipe(comboKey, knownLv) : null;
+    const discoveredList: ResolvedRecipe[] = Object.entries(save.discoveredRecipes ?? {})
+      .filter(([, lv]) => lv > 0)
+      .map(([k, lv]) => resolveRecipe(k, lv));
+    const gradeRank: Record<RecipeGrade, number> = { SS: 4, S: 3, A: 2, B: 1 };
+    discoveredList.sort((a, b) => gradeRank[b.grade] - gradeRank[a.grade] || b.level - a.level);
 
-    const statusStr = knownRecipe
-      ? `已掌握：【${knownRecipe.grade}级】${knownRecipe.name} Lv.${knownLv}（${formatRecipeBuff(knownRecipe)}）`
-      : '✦ 全新未知配方组合！首次开炉必赠心动玫瑰与镇店加成';
-    const statusTxt = makeText(statusStr, 17, knownRecipe ? COLORS.ink : COLORS.roseDeep, true);
-    statusTxt.anchor.set(0.5);
-    statusTxt.position.set(x + w / 2, y + 26);
-    if (statusTxt.width > w - 40) statusTxt.scale.set((w - 40) / statusTxt.width);
-    this._craftWrap.addChild(statusTxt);
+    const sigSolved = SIGNATURE_RECIPES.filter((r) => (save.discoveredRecipes[r.comboKey] ?? 0) > 0).length;
 
-    const canCraft = (save.inspiration ?? 0) >= 1 && knownLv < 5;
-    const craftBtn = new Button({
-      width: 500,
-      height: 62,
-      variant: 'rose',
-      fontSize: 22,
-      label: knownLv >= 5
-        ? '该配方已臻满阶 Lv.5'
-        : (save.inspiration ?? 0) >= 1
-          ? (knownLv > 0 ? '✦ 精进配方品质（消耗 1 灵感）' : '✦ 开炉调配爆品（消耗 1 灵感）')
-          : '灵感不足 · 点击右上采购或回主舞台出单',
-      onTap: () => this._doCraft(),
+    // 1. 顶部极简返工坊胶囊 + 全图鉴帝国总加成（无框！）
+    const backPill = this._makeFrostedPill(162, 44, 0xFFFDF8);
+    backPill.position.set(PAGE_PAD, top + 4);
+    const backTxt = makeText('‹ 返回研发台', 18, COLORS.roseDeep, true);
+    backTxt.anchor.set(0.5);
+    backTxt.position.set(81, 22);
+    backPill.addChild(backTxt);
+    backPill.on('pointertap', () => {
+      AudioManager.play('ui_click');
+      this._tab = 'craft';
+      this.rebuild();
     });
-    craftBtn.setEnabled(canCraft);
-    craftBtn.position.set(x + w / 2, y + 79);
-    this._craftWrap.addChild(craftBtn);
-    TutorialManager.registerTarget('recipe_lab.craft_btn', craftBtn);
+
+    const bonusTxt = makeText(
+      `全图鉴帝国收益 +${Math.round(buffs.collectionEmpireBonus * 100)}%`,
+      18,
+      COLORS.goldDeep,
+      true,
+    );
+    bonusTxt.anchor.set(1, 0.5);
+    bonusTxt.position.set(W - PAGE_PAD, top + 26);
+    this._codexHeader.addChild(backPill, bonusTxt);
+
+    // 2. 清爽 2 段式下划线导航（彻底告别厚重描边胶囊标签）
+    const tabY = top + 64;
+    const tabH = 46;
+    const line = new PIXI.Graphics()
+      .beginFill(0xE6D3B3, 0.9)
+      .drawRect(PAGE_PAD, tabY + tabH - 1, fullW, 1.5)
+      .endFill();
+    this._codexHeader.addChild(line);
+
+    const tabDefs: [CodexTab, string][] = [
+      ['owned', `已研发 (${discoveredList.length})`],
+      ['signatures', `传世秘方 (${sigSolved}/${SIGNATURE_RECIPES.length})`],
+    ];
+    const halfW = fullW / 2;
+    tabDefs.forEach(([key, label], i) => {
+      const on = this._codexTab === key;
+      const tWrap = new PIXI.Container();
+      tWrap.position.set(PAGE_PAD + i * halfW, tabY);
+      const t = makeText(label, 21, on ? COLORS.ink : COLORS.inkMuted, true);
+      t.anchor.set(0.5);
+      t.position.set(halfW / 2, tabH / 2 - 2);
+      tWrap.addChild(t);
+      if (on) {
+        const bar = new PIXI.Graphics()
+          .beginFill(COLORS.rose, 1)
+          .drawRoundedRect(halfW / 2 - 54, tabH - 5, 108, 4.5, 2.5)
+          .endFill();
+        tWrap.addChild(bar);
+      }
+      tWrap.hitArea = new PIXI.Rectangle(0, 0, halfW, tabH);
+      tWrap.eventMode = 'static';
+      tWrap.cursor = 'pointer';
+      tWrap.on('pointertap', () => {
+        if (this._codexTab === key) return;
+        AudioManager.play('ui_click');
+        this._codexTab = key;
+        this.rebuild();
+      });
+      this._codexHeader.addChild(tWrap);
+    });
+
+    // 3. 画廊滚动内容区
+    const listTop = tabY + tabH + 16;
+    this._codexScroll.position.set(PAGE_PAD, listTop);
+    this._codexScroll.setViewport(fullW, Math.max(240, bottom - listTop));
+
+    if (this._codexTab === 'owned') {
+      this._renderOwnedGallery(discoveredList, fullW);
+    } else {
+      this._renderSignatureList(fullW);
+    }
+  }
+
+  /** 2 列高定藏品画廊（已研发爆品） */
+  private _renderOwnedGallery(list: ResolvedRecipe[], fullW: number): void {
+    if (list.length === 0) {
+      const cloche = makeStickerSprite(RECIPE_LAB_ASSETS.mysteryCloche, 148, 148, true);
+      cloche.position.set(fullW / 2, 120);
+      const tip = makeText('尚未研发出招牌爆品', 22, COLORS.inkSoft, true);
+      tip.anchor.set(0.5);
+      tip.position.set(fullW / 2, 222);
+      const btn = new Button({
+        width: 300,
+        height: 64,
+        variant: 'rose',
+        fontSize: 22,
+        label: '去研发第一款',
+        onTap: () => {
+          this._tab = 'craft';
+          this.rebuild();
+        },
+      });
+      btn.position.set(fullW / 2, 298);
+      this._codexScroll.content.addChild(cloche, tip, btn);
+      this._codexScroll.setContentHeight(380);
+      return;
+    }
+
+    const gap = 16;
+    const cardW = Math.floor((fullW - gap) / 2);
+    const cardH = 312;
+
+    list.forEach((rec, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const equippedShopId = this._findEquippedShop(rec.comboKey);
+
+      const card = new PIXI.Container();
+      card.position.set(col * (cardW + gap), row * (cardH + gap));
+
+      const bg = new PIXI.Graphics()
+        .beginFill(0x7C5934, 0.06)
+        .drawRoundedRect(0, 4, cardW, cardH, 26)
+        .endFill()
+        .lineStyle(equippedShopId ? 2.2 : 1.2, equippedShopId ? COLORS.rose : 0xE8D6B9, 1)
+        .beginFill(0xFFFDF9, 1)
+        .drawRoundedRect(0, 0, cardW, cardH, 26)
+        .endFill();
+      card.addChild(bg);
+
+      // 品阶角标 + 等级
+      const gs = GRADE_STYLE[rec.grade];
+      const gPillW = rec.grade === 'SS' ? 50 : 38;
+      const gBg = new PIXI.Graphics()
+        .beginFill(gs.bg, 1)
+        .drawRoundedRect(16, 14, gPillW, 28, 14)
+        .endFill();
+      const gTxt = makeDisplayText(gs.label, 15, 0xFFFFFF, gs.stroke, 2.0);
+      gTxt.anchor.set(0.5);
+      gTxt.position.set(16 + gPillW / 2, 28);
+
+      const lvTxt = makeNumText(`Lv.${rec.level}`, 16, COLORS.goldDeep);
+      lvTxt.anchor.set(1, 0.5);
+      lvTxt.position.set(cardW - 16, 28);
+      card.addChild(gBg, gTxt, lvTxt);
+
+      // 柔和圆晕 + 大尺寸成品图
+      const disc = new PIXI.Graphics()
+        .beginFill(0xFBF2E2, 0.9)
+        .drawCircle(cardW / 2, 102, 60)
+        .endFill();
+      const dish = makeStickerSprite(recipeIconPath(rec.comboKey), 124, 124, true);
+      dish.position.set(cardW / 2, 102);
+      card.addChild(disc, dish);
+
+      // 菜名 + 一行核心收益大字
+      const nameTxt = makeText(rec.name, 22, COLORS.ink, true);
+      nameTxt.anchor.set(0.5);
+      nameTxt.position.set(cardW / 2, 188);
+      if (nameTxt.width > cardW - 28) nameTxt.scale.set((cardW - 28) / nameTxt.width);
+
+      const buffTxt = makeText(formatRecipeBuff(rec), 17, COLORS.roseDeep, true);
+      buffTxt.anchor.set(0.5);
+      buffTxt.position.set(cardW / 2, 220);
+      if (buffTxt.width > cardW - 28) buffTxt.scale.set((cardW - 28) / buffTxt.width);
+      card.addChild(nameTxt, buffTxt);
+
+      // 点击上半区域打开精美揭晓详情卡
+      const hitTop = new PIXI.Container();
+      hitTop.hitArea = new PIXI.Rectangle(0, 0, cardW, 240);
+      hitTop.eventMode = 'static';
+      hitTop.cursor = 'pointer';
+      hitTop.on('pointertap', () => {
+        if (this._codexScroll.dragging) return;
+        AudioManager.play('ui_click');
+        void showRecipeRevealModal({
+          recipe: rec,
+          isNew: false,
+          rosesGained: 0,
+          autoShopId: equippedShopId,
+        });
+      });
+      card.addChild(hitTop);
+
+      // 底部单一清爽门店挂载按钮
+      const actH = 48;
+      const actW = cardW - 32;
+      const actWrap = new PIXI.Container();
+      actWrap.position.set(16, cardH - actH - 16);
+      if (equippedShopId) {
+        const shopName = shopById(equippedShopId).name;
+        const abg = new PIXI.Graphics()
+          .beginFill(0xEDF9F1, 1)
+          .drawRoundedRect(0, 0, actW, actH, 24)
+          .endFill();
+        const sIco = makeStickerSprite(SHOP_ICONS[equippedShopId], 32, 32, true);
+        sIco.position.set(28, actH / 2);
+        const aTxt = makeText(`${shopName} · 更换`, 17, COLORS.mint, true);
+        aTxt.anchor.set(0, 0.5);
+        aTxt.position.set(50, actH / 2);
+        if (aTxt.width > actW - 64) aTxt.scale.set((actW - 64) / aTxt.width);
+        actWrap.addChild(abg, sIco, aTxt);
+      } else {
+        const abg = new PIXI.Graphics()
+          .beginFill(COLORS.rose, 1)
+          .drawRoundedRect(0, 0, actW, actH, 24)
+          .endFill();
+        const aTxt = makeText(
+          this._targetShopForEquip ? `挂至${shopById(this._targetShopForEquip).name}` : '上架门店',
+          18,
+          0xFFFFFF,
+          true,
+        );
+        aTxt.anchor.set(0.5);
+        aTxt.position.set(actW / 2, actH / 2);
+        actWrap.addChild(abg, aTxt);
+      }
+      actWrap.hitArea = new PIXI.Rectangle(0, 0, actW, actH);
+      actWrap.eventMode = 'static';
+      actWrap.cursor = 'pointer';
+      actWrap.on('pointertap', () => {
+        if (this._codexScroll.dragging) return;
+        AudioManager.play('ui_click');
+        this._pickShopToEquip(rec);
+      });
+      card.addChild(actWrap);
+
+      this._codexScroll.content.addChild(card);
+    });
+
+    const totalRows = Math.ceil(list.length / 2);
+    this._codexScroll.setContentHeight(totalRows * (cardH + gap) + 16);
+  }
+
+  /** 传世秘方手札清单：直接可视化展示三原料图标 + 一键备料回研发台 */
+  private _renderSignatureList(fullW: number): void {
+    const save = GameState.save;
+    const ordered = [...SIGNATURE_RECIPES].sort((a, b) => {
+      const aDone = (save.discoveredRecipes[a.comboKey] ?? 0) > 0 ? 1 : 0;
+      const bDone = (save.discoveredRecipes[b.comboKey] ?? 0) > 0 ? 1 : 0;
+      return aDone - bDone; // 未破译排前面方便一键备料
+    });
+
+    const cardH = 142;
+    const gap = 14;
+
+    ordered.forEach((sig, idx) => {
+      const lv = save.discoveredRecipes[sig.comboKey] ?? 0;
+      const unlocked = lv > 0;
+      const triple = findIngredients(sig.comboKey);
+      const maxNeedWorth = triple ? Math.max(...triple.map((i) => i.unlockNetWorth)) : 0;
+      const canPrep = !unlocked && Boolean(triple && save.netWorth >= maxNeedWorth);
+
+      const row = new PIXI.Container();
+      row.position.set(0, idx * (cardH + gap));
+
+      const bg = new PIXI.Graphics()
+        .lineStyle(1.4, unlocked ? 0xE6CF9F : 0xEFE1CA, 1)
+        .beginFill(unlocked ? 0xFFFDF9 : 0xFBF6ED, 1)
+        .drawRoundedRect(0, 0, fullW, cardH, 24)
+        .endFill();
+      row.addChild(bg);
+
+      // 左侧成品或餐盖
+      const disc = new PIXI.Graphics()
+        .beginFill(unlocked ? 0xFAF0DC : 0xF1E6D4, 0.95)
+        .drawCircle(72, cardH / 2, 48)
+        .endFill();
+      const art = makeStickerSprite(
+        unlocked ? recipeIconPath(sig.comboKey) : RECIPE_LAB_ASSETS.mysteryCloche,
+        92,
+        92,
+        true,
+      );
+      art.position.set(72, cardH / 2);
+      const gs = GRADE_STYLE[sig.grade];
+      const gW = sig.grade === 'SS' ? 46 : 36;
+      const gBg = new PIXI.Graphics()
+        .beginFill(gs.bg, 1)
+        .drawRoundedRect(14, 14, gW, 24, 12)
+        .endFill();
+      const gTxt = makeDisplayText(gs.label, 14, 0xFFFFFF, gs.stroke, 1.8);
+      gTxt.anchor.set(0.5);
+      gTxt.position.set(14 + gW / 2, 26);
+      row.addChild(disc, art, gBg, gTxt);
+
+      // 中部：名称/奖励 + 三原料图形配方链
+      const midX = 138;
+      if (unlocked) {
+        const rec = resolveRecipe(sig.comboKey, lv);
+        const title = makeText(`${rec.name}  Lv.${lv}`, 22, COLORS.ink, true);
+        title.position.set(midX, 22);
+        const buff = makeText(formatRecipeBuff(rec), 17, COLORS.roseDeep, true);
+        buff.position.set(midX, 56);
+        row.addChild(title, buff);
+      } else {
+        const title = makeText('传世秘方 · 待破译', 20, COLORS.ink, true);
+        title.position.set(midX, 18);
+        const rose = makeText(`首创赠 +${sig.roseReward} 玫瑰`, 16, COLORS.roseDeep, true);
+        rose.position.set(midX + title.width + 12, 21);
+        row.addChild(title, rose);
+      }
+
+      if (triple) {
+        const chainY = unlocked ? 106 : 94;
+        const slotStride = 132;
+        const maxLblW = slotStride - 40;
+        triple.forEach((ing, i) => {
+          const icX = midX + 18 + i * slotStride;
+          const ic = makeStickerSprite(ingredientIconPath(ing.id), 34, 34, true);
+          ic.position.set(icX, chainY);
+          const ingOk = save.netWorth >= ing.unlockNetWorth;
+          if (!ingOk) {
+            applyGray(ic);
+            ic.alpha = 0.5;
+          }
+          const lbl = makeText(ing.name, 15, ingOk ? COLORS.inkSoft : COLORS.inkMuted, ingOk);
+          lbl.anchor.set(0, 0.5);
+          lbl.position.set(icX + 19, chainY);
+          if (lbl.width > maxLblW) lbl.scale.set(maxLblW / lbl.width);
+          row.addChild(ic, lbl);
+        });
+      }
+
+      // 右侧唯一清晰按钮
+      const btnX = fullW - 86;
+      if (unlocked) {
+        const rec = resolveRecipe(sig.comboKey, lv);
+        const eqShop = this._findEquippedShop(sig.comboKey);
+        const btn = new Button({
+          width: 138,
+          height: 48,
+          variant: eqShop ? 'cream' : 'rose',
+          fontSize: 17,
+          label: eqShop ? shopById(eqShop).name : '上架门店',
+          onTap: () => {
+            if (this._codexScroll.dragging) return;
+            this._pickShopToEquip(rec);
+          },
+        });
+        btn.position.set(btnX, cardH / 2);
+        row.addChild(btn);
+      } else if (canPrep && triple) {
+        const btn = new Button({
+          width: 138,
+          height: 50,
+          variant: 'rose',
+          fontSize: 18,
+          label: '一键备料',
+          onTap: () => {
+            if (this._codexScroll.dragging) return;
+            this._selBase = triple[0].id;
+            this._selSoul = triple[1].id;
+            this._selHype = triple[2].id;
+            this._tab = 'craft';
+            this._activeSlot = 'base';
+            ToastManager.show('已备好秘方原料，点击下方「开炉研发新品」！', 'success');
+            this.rebuild();
+          },
+        });
+        btn.position.set(btnX, cardH / 2);
+        row.addChild(btn);
+      } else {
+        const lockTxt = makeText(`身价\n¥${formatMoney(maxNeedWorth)}\n解锁`, 15, COLORS.inkMuted, true);
+        lockTxt.style.align = 'center';
+        lockTxt.style.lineHeight = 20;
+        lockTxt.anchor.set(0.5);
+        lockTxt.position.set(btnX, cardH / 2);
+        row.addChild(lockTxt);
+      }
+
+      this._codexScroll.content.addChild(row);
+    });
+
+    this._codexScroll.setContentHeight(ordered.length * (cardH + gap) + 16);
+  }
+
+  private _doBuyInspiration(): void {
+    const cost = inspirationBuyCost(baseIncomePerSec(GameState.save));
+    if (GameState.buyInspiration()) {
+      AudioManager.play('coin_spend');
+      ToastManager.show(`采购成功 · 灵感 +1（-¥${formatMoney(cost)}）`, 'success');
+    } else {
+      ToastManager.show(`需 ¥${formatMoney(cost)} 采购灵感，也可回主舞台出单免费得！`);
+    }
   }
 
   private _findEquippedShop(comboKey: string): ShopId | null {
@@ -932,7 +1296,6 @@ export class RecipeLabSheet extends Page {
     Platform.vibrateShort('medium');
     AudioManager.play(res.recipe.isSignature ? 'level_up' : 'item_reveal');
 
-    // 若存在还没挂镇店爆品的已开业门店，自动挂载上去让玩家立刻享受秒伤飙升
     const save = GameState.save;
     let autoShopId: ShopId | null = this._findEquippedShop(res.recipe.comboKey);
     if (!autoShopId) {
@@ -951,357 +1314,10 @@ export class RecipeLabSheet extends Page {
     }).then((goCodex) => {
       if (goCodex) {
         this._tab = 'codex';
-        this._codexFilter = 'all';
+        this._codexTab = 'owned';
         this.rebuild();
       }
     });
-  }
-
-  private _buildCodexList(top: number, bottom: number): void {
-    for (const c of this._codexFilterBar.removeChildren()) c.destroy({ children: true });
-    for (const c of this._codexScroll.content.removeChildren()) c.destroy({ children: true });
-
-    const W = Game.logicWidth;
-    const fullW = W - PAGE_PAD * 2;
-    const save = GameState.save;
-    const buffs = computeRecipeBuffs(save);
-
-    const discoveredList: ResolvedRecipe[] = Object.entries(save.discoveredRecipes ?? {})
-      .filter(([, lv]) => lv > 0)
-      .map(([k, lv]) => resolveRecipe(k, lv));
-
-    const gradeRank: Record<RecipeGrade, number> = { SS: 4, S: 3, A: 2, B: 1 };
-    discoveredList.sort((a, b) => gradeRank[b.grade] - gradeRank[a.grade] || b.level - a.level);
-
-    const undiscoveredSigs: SignatureRecipeDef[] = SIGNATURE_RECIPES.filter(
-      (r) => !(save.discoveredRecipes[r.comboKey] > 0),
-    );
-    const sigSolved = SIGNATURE_RECIPES.length - undiscoveredSigs.length;
-
-    // 1. 顶部精炼图鉴总览条
-    const headerH = 58;
-    const headerCard = drawCreamCard(new PIXI.Graphics(), PAGE_PAD, top, fullW, headerH, 18, {
-      fill: 0xFFF7EA, borderColor: 0xDFB870, borderWidth: 1.8,
-    });
-    const bookIco = makeStickerSprite(RECIPE_LAB_ASSETS.notebook, 44, 44, true);
-    bookIco.position.set(PAGE_PAD + 34, top + headerH / 2);
-
-    const hTxt1 = makeText(
-      `传世名品 ${sigSolved}/${SIGNATURE_RECIPES.length}  ·  帝国总收益 +${Math.round(buffs.collectionEmpireBonus * 100)}%`,
-      18,
-      COLORS.ink,
-      true,
-    );
-    hTxt1.anchor.set(0, 0.5);
-    hTxt1.position.set(PAGE_PAD + 66, top + headerH / 2);
-    if (hTxt1.width > fullW - 84) hTxt1.scale.set((fullW - 84) / hTxt1.width);
-    this._codexFilterBar.addChild(headerCard, bookIco, hTxt1);
-
-    // 2. 筛选标签行
-    const filterY = top + headerH + 8;
-    const filterH = 42;
-    const filters: [CodexFilter, string][] = [
-      ['all', `全部典藏 (${discoveredList.length + undiscoveredSigs.length})`],
-      ['unlocked', `已掌握 (${discoveredList.length})`],
-      ['locked', `待破译秘方 (${undiscoveredSigs.length})`],
-    ];
-    const fw = Math.floor((fullW - 20) / 3);
-    filters.forEach(([fKey, label], idx) => {
-      const on = this._codexFilter === fKey;
-      const chip = new PIXI.Container();
-      chip.position.set(PAGE_PAD + idx * (fw + 10), filterY);
-      chip.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, fw, filterH, 21, {
-        fill: on ? 0xFDE6DE : 0xFFFDF8,
-        borderColor: on ? COLORS.rose : 0xDFB870,
-        borderWidth: on ? 2.2 : 1.5,
-      }));
-      const ft = makeText(label, 16, on ? COLORS.roseDeep : COLORS.inkSoft, true);
-      ft.anchor.set(0.5);
-      ft.position.set(fw / 2, filterH / 2);
-      chip.addChild(ft);
-      chip.eventMode = 'static';
-      chip.cursor = 'pointer';
-      chip.on('pointertap', () => {
-        if (this._codexFilter === fKey) return;
-        AudioManager.play('ui_click');
-        this._codexFilter = fKey;
-        this.rebuild();
-      });
-      this._codexFilterBar.addChild(chip);
-    });
-
-    // 3. 图文卡片滚动墙
-    const listTop = filterY + filterH + 12;
-    this._codexScroll.position.set(PAGE_PAD, listTop);
-    this._codexScroll.setViewport(fullW, Math.max(200, bottom - listTop));
-
-    let y = 2;
-    const cardH = 158;
-
-    if (this._codexFilter !== 'locked') {
-      discoveredList.forEach((rec) => {
-        const row = this._buildDiscoveredCodexCard(rec, fullW, cardH);
-        row.position.set(0, y);
-        this._codexScroll.content.addChild(row);
-        y += cardH + 14;
-      });
-    }
-
-    if (this._codexFilter !== 'unlocked') {
-      undiscoveredSigs.forEach((sig) => {
-        const row = this._buildLockedSignatureCard(sig, fullW, cardH);
-        row.position.set(0, y);
-        this._codexScroll.content.addChild(row);
-        y += cardH + 14;
-      });
-    }
-
-    if (y <= 4) {
-      const emptyTxt = makeText(
-        this._codexFilter === 'unlocked'
-          ? '尚未研发出爆品，快切回「研发调配台」看图选材试制第一款吧！'
-          : '恭喜！全部 14 款传世秘方均已破译收录！',
-        19,
-        COLORS.inkSoft,
-        true,
-      );
-      emptyTxt.style.wordWrap = true;
-      emptyTxt.style.wordWrapWidth = fullW - 80;
-      emptyTxt.style.align = 'center';
-      emptyTxt.anchor.set(0.5, 0);
-      emptyTxt.position.set(fullW / 2, 110);
-      this._codexScroll.content.addChild(emptyTxt);
-      y = 260;
-    }
-
-    this._codexScroll.setContentHeight(y + 18);
-  }
-
-  private _buildDiscoveredCodexCard(rec: ResolvedRecipe, fullW: number, cardH: number): PIXI.Container {
-    const row = new PIXI.Container();
-    const equippedShopId = this._findEquippedShop(rec.comboKey);
-
-    row.addChild(makeCouturePlaque(fullW, cardH, Boolean(equippedShopId), false));
-
-    // 左侧 122×122 白瓷描金成品大图展示框
-    const boxX = 16;
-    const boxY = 18;
-    const boxSz = 122;
-    const dishFrame = drawCreamCard(new PIXI.Graphics(), boxX, boxY, boxSz, boxSz, 22, {
-      fill: 0xFFF8EB,
-      borderColor: equippedShopId ? COLORS.rose : 0xDFB870,
-      borderWidth: 2.0,
-    });
-    const dishIco = makeStickerSprite(recipeIconPath(rec.comboKey), 106, 106, true);
-    dishIco.position.set(boxX + boxSz / 2, boxY + boxSz / 2);
-    row.addChild(dishFrame, dishIco);
-
-    // 品阶角标 + 等级胶囊
-    const gc = GRADE_COLORS[rec.grade];
-    const gBadge = new PIXI.Graphics()
-      .lineStyle(1.5, 0xFFF9EC, 1)
-      .beginFill(gc.bg, 1)
-      .drawRoundedRect(boxX - 4, boxY - 6, 56, 26, 13)
-      .endFill();
-    const gTxt = makeText(`${rec.grade}级`, 14, gc.text, true);
-    gTxt.anchor.set(0.5);
-    gTxt.position.set(boxX + 24, boxY + 7);
-
-    const lvPill = new PIXI.Graphics()
-      .lineStyle(1.4, 0xDFB870, 1)
-      .beginFill(0xFFFDF9, 0.96)
-      .drawRoundedRect(boxX + boxSz - 56, boxY + boxSz - 24, 58, 24, 12)
-      .endFill();
-    const lvTxt = makeNumText(`Lv.${rec.level}`, 14, COLORS.roseDeep);
-    lvTxt.anchor.set(0.5);
-    lvTxt.position.set(boxX + boxSz - 27, boxY + boxSz - 12);
-    row.addChild(gBadge, gTxt, lvPill, lvTxt);
-
-    // 中部：大号菜名 + 纯视觉三食材圆章链 + 核心增益胶囊（去冗余碎字）
-    const midX = 152;
-    const rightColW = 192;
-    const midMaxW = fullW - midX - rightColW - 8;
-
-    const nameTxt = makeText(rec.name, 22, COLORS.ink, true);
-    nameTxt.position.set(midX, 18);
-    if (nameTxt.width > midMaxW) nameTxt.scale.set(midMaxW / nameTxt.width);
-    row.addChild(nameTxt);
-
-    const triple = findIngredients(rec.comboKey);
-    if (triple) {
-      triple.forEach((ing, idx) => {
-        const cx = midX + 22 + idx * 62;
-        const cy = 74;
-        const ring = new PIXI.Graphics()
-          .lineStyle(1.6, 0xE2C184, 0.95)
-          .beginFill(0xFFFDF8, 0.98)
-          .drawCircle(cx, cy, 22)
-          .endFill();
-        const ic = makeStickerSprite(ingredientIconPath(ing.id), 36, 36, true);
-        ic.position.set(cx, cy);
-        row.addChild(ring, ic);
-
-        if (idx < 2) {
-          const plus = makeText('+', 16, COLORS.goldDeep, true);
-          plus.anchor.set(0.5);
-          plus.position.set(cx + 31, cy - 1);
-          row.addChild(plus);
-        }
-      });
-    }
-
-    const buffPillBg = new PIXI.Graphics()
-      .beginFill(0xFDF0DA, 0.95)
-      .lineStyle(1.2, 0xE4BE74, 0.9)
-      .drawRoundedRect(midX, 108, Math.min(midMaxW, 276), 32, 16)
-      .endFill();
-    const buffTxt = makeNumText(`✦ ${formatRecipeBuff(rec)} · 客单+15%`, 16, COLORS.goldDeep);
-    buffTxt.anchor.set(0, 0.5);
-    buffTxt.position.set(midX + 12, 124);
-    if (buffTxt.width > Math.min(midMaxW, 276) - 24) {
-      buffTxt.scale.set((Math.min(midMaxW, 276) - 24) / buffTxt.width);
-    }
-    row.addChild(buffPillBg, buffTxt);
-
-    // 点击卡片左侧大图也可再次打开精美成品揭晓卡细看
-    dishFrame.eventMode = 'static';
-    dishFrame.cursor = 'pointer';
-    dishFrame.on('pointertap', () => {
-      if (this._codexScroll.dragging) return;
-      AudioManager.play('ui_click');
-      void showRecipeRevealModal({
-        recipe: rec,
-        isNew: false,
-        rosesGained: 0,
-        autoShopId: equippedShopId,
-      });
-    });
-
-    // 右侧：显眼门店视觉铭牌 + 可视化选店按钮（彻底告别盲目轮换）
-    const rightCenterX = fullW - rightColW / 2 - 6;
-    if (equippedShopId) {
-      const roleMeta = shopRecipeSlotMeta(equippedShopId);
-      const shopTag = new PIXI.Container();
-      shopTag.position.set(rightCenterX - 84, 18);
-      shopTag.addChild(drawCreamCard(new PIXI.Graphics(), 0, 0, 168, 56, 16, {
-        fill: 0xFFF4E4,
-        borderColor: COLORS.rose,
-        borderWidth: 2.0,
-      }));
-      const sIco = makeStickerSprite(SHOP_ICONS[equippedShopId], 42, 42, true);
-      sIco.position.set(28, 28);
-      const sTop = makeText(roleMeta.roleTag, 13, COLORS.roseDeep, true);
-      sTop.position.set(54, 8);
-      const sName = makeText(shopById(equippedShopId).name, 17, COLORS.ink, true);
-      sName.position.set(54, 28);
-      if (sName.width > 106) sName.scale.set(106 / sName.width);
-      shopTag.addChild(sIco, sTop, sName);
-      shopTag.eventMode = 'static';
-      shopTag.cursor = 'pointer';
-      shopTag.on('pointertap', () => {
-        if (this._codexScroll.dragging) return;
-        this._pickShopToEquip(rec);
-      });
-      row.addChild(shopTag);
-
-      const btn = new Button({
-        width: 168,
-        height: 48,
-        variant: 'gold',
-        fontSize: 18,
-        label: '更换门店',
-        onTap: () => {
-          if (this._codexScroll.dragging) return;
-          this._pickShopToEquip(rec);
-        },
-      });
-      btn.position.set(rightCenterX, 112);
-      row.addChild(btn);
-    } else {
-      const btn = new Button({
-        width: 168,
-        height: 58,
-        variant: 'rose',
-        fontSize: 19,
-        label: this._targetShopForEquip
-          ? `挂至${shopById(this._targetShopForEquip).name}`
-          : '✦ 选店挂载',
-        onTap: () => {
-          if (this._codexScroll.dragging) return;
-          this._pickShopToEquip(rec);
-        },
-      });
-      btn.position.set(rightCenterX, cardH / 2);
-      row.addChild(btn);
-    }
-
-    return row;
-  }
-
-  private _buildLockedSignatureCard(sig: SignatureRecipeDef, fullW: number, cardH: number): PIXI.Container {
-    const row = new PIXI.Container();
-    row.addChild(makeCouturePlaque(fullW, cardH, false, false));
-
-    const boxX = 16;
-    const boxY = 18;
-    const boxSz = 122;
-    const frame = drawCreamCard(new PIXI.Graphics(), boxX, boxY, boxSz, boxSz, 22, {
-      fill: 0xF3E9D8, borderColor: 0xD6C3A5, borderWidth: 1.8,
-    });
-    const cloche = makeStickerSprite(RECIPE_LAB_ASSETS.mysteryCloche, 98, 98, true);
-    cloche.position.set(boxX + boxSz / 2, boxY + boxSz / 2);
-    row.addChild(frame, cloche);
-
-    const gc = GRADE_COLORS[sig.grade];
-    const gBadge = new PIXI.Graphics()
-      .lineStyle(1.4, 0xFFF9EC, 1)
-      .beginFill(gc.bg, 0.88)
-      .drawRoundedRect(boxX - 4, boxY - 6, 56, 26, 13)
-      .endFill();
-    const gTxt = makeText(`${sig.grade}级`, 14, gc.text, true);
-    gTxt.anchor.set(0.5);
-    gTxt.position.set(boxX + 24, boxY + 7);
-    row.addChild(gBadge, gTxt);
-
-    const midX = 152;
-    const midMaxW = fullW - midX - 178;
-
-    const title = makeText('？？？ · 传世秘方待破译', 20, COLORS.ink, true);
-    title.position.set(midX, 18);
-    row.addChild(title);
-
-    const hint = makeText(sig.hint, 15, COLORS.inkSoft, true);
-    hint.style.wordWrap = true;
-    hint.style.wordWrapWidth = midMaxW;
-    hint.style.breakWords = true;
-    hint.style.lineHeight = 22;
-    hint.position.set(midX, 52);
-    row.addChild(hint);
-
-    const roseIco = makeStickerSprite(ICONS.currencyRose, 26, 26, true);
-    roseIco.position.set(midX + 13, 124);
-    const rTxt = makeText(`首创破译赠 +${sig.roseReward} 玫瑰`, 15, COLORS.roseDeep, true);
-    rTxt.anchor.set(0, 0.5);
-    rTxt.position.set(midX + 30, 124);
-    row.addChild(roseIco, rTxt);
-
-    const btn = new Button({
-      width: 152,
-      height: 52,
-      variant: 'cream',
-      fontSize: 18,
-      label: '去调配',
-      onTap: () => {
-        if (this._codexScroll.dragging) return;
-        AudioManager.play('ui_click');
-        this._tab = 'craft';
-        this.rebuild();
-      },
-    });
-    btn.position.set(fullW - 92, cardH / 2);
-    row.addChild(btn);
-
-    return row;
   }
 
   private _pickShopToEquip(rec: ResolvedRecipe): void {
@@ -1309,7 +1325,7 @@ export class RecipeLabSheet extends Page {
     if (this._targetShopForEquip && (save.shops[this._targetShopForEquip] ?? 0) > 0) {
       GameState.equipShopRecipe(this._targetShopForEquip, rec.comboKey);
       AudioManager.play('upgrade');
-      ToastManager.show(`✦ 已将「${rec.name}」设为${shopById(this._targetShopForEquip).name}镇店之宝！`, 'success');
+      ToastManager.show(`✦ 「${rec.name}」已上架${shopById(this._targetShopForEquip).name}！`, 'success');
       this._targetShopForEquip = null;
       this.rebuild();
       return;
@@ -1317,7 +1333,7 @@ export class RecipeLabSheet extends Page {
 
     const openShops = SHOPS.filter((s) => (save.shops[s.id] ?? 0) > 0);
     if (!openShops.length) {
-      ToastManager.show('请先在「产业」开启第一家门店后再挂载镇店爆品！');
+      ToastManager.show('请先在「产业」开启首家门店后再上架镇店爆品！');
       return;
     }
 
