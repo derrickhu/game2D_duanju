@@ -1,23 +1,43 @@
 /**
- * 经分埋点：SDK 初始化 + 业务门面（对齐 xiaochu2 / huahua）
+ * 经分埋点：统一接入 @gp/publish-sdk v0.4.0（PublishAnalyticsClient）
  *
- * - GAME_KEY / ENDPOINT 单一真源：@/config/CloudConfig
- * - 经分 gameKey 必须用 BASE_GAME_KEY（duanju），平台分流走 platform 字段
- * - 业务侧只 import { analytics, initAnalytics, setAnalyticsUserId } from '@/analytics'
+ * - GAME_KEY 单一真源：@/config/gameKeyScope（duanju）
+ * - 自动采集启动/回流归因触点、真实在线时长 duration_ms、真实版本号、env 隔离、设备档位与网络类型
+ * - 内置同会话 tutorial_step 去重、防刷屏限流、死信队列持久化与定时/切后台冲刷
  */
 import {
-  Analytics,
-  EVENT_NAMES,
-  type DeviceInfo,
-  type EventParamValue,
-  type PlatformName,
-} from '@gp/analytics-sdk';
+  PublishAnalyticsClient,
+  resolveAppVersion,
+  type AnalyticsEnv,
+  type MiniGameLaunchOptionsSnapshot,
+} from '@gp/publish-sdk';
 
-import { ANALYTICS_ENDPOINT } from '@/config/CloudConfig';
 import { BASE_GAME_KEY } from '@/config/gameKeyScope';
 import { Platform } from '@/core/PlatformService';
 
-export { EVENT_NAMES };
+export const EVENT_NAMES = {
+  SESSION_START: 'session_start',
+  SESSION_END: 'session_end',
+  APP_SHOW: 'app_show',
+  APP_ERROR: 'app_error',
+  LOGIN: 'login',
+  BOOT_MILESTONE: 'boot_milestone',
+  TUTORIAL_STEP: 'tutorial_step',
+  QUEST_START: 'quest_start',
+  QUEST_COMPLETE: 'quest_complete',
+  QUEST_ABANDON: 'quest_abandon',
+  AD_ENTRY_SHOW: 'ad_entry_show',
+  AD_REQUEST: 'ad_request',
+  AD_SHOW: 'ad_show',
+  AD_CLOSE: 'ad_close',
+  AD_ERROR: 'ad_error',
+  CURRENCY_CHANGE: 'currency_change',
+  PURCHASE_COMPLETE: 'purchase_complete',
+  SHARE_APP_MESSAGE: 'share_app_message',
+  SHARE_TIMELINE: 'share_timeline',
+} as const;
+
+export type EventParamValue = string | number | boolean | null | undefined;
 export type AnalyticsParams = Record<string, EventParamValue>;
 
 /** 新手漏斗 step_id，顺序即漏斗顺序；上线后不要改名。 */
@@ -38,83 +58,179 @@ export const TUTORIAL_STEPS = {
 
 declare const __APP_VERSION__: string;
 
+const client = new PublishAnalyticsClient();
 let inited = false;
+let flushTimer: ReturnType<typeof setInterval> | null = null;
+const AUTO_FLUSH_BATCH = 10;
+const AUTO_FLUSH_INTERVAL_MS = 15_000;
+
+function sanitizeParams(raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k || v === undefined || v === null) continue;
+    if (typeof v === 'boolean') out[k] = v;
+    else if (typeof v === 'number') out[k] = Number.isFinite(v) ? v : 0;
+    else if (typeof v === 'string') out[k] = v.length > 240 ? v.slice(0, 240) : v;
+  }
+  return out;
+}
 
 function track(eventName: string, params: AnalyticsParams = {}): void {
-  if (!inited) return;
+  if (!inited || !eventName) return;
   try {
-    Analytics.track(eventName, params);
+    client.track(eventName, sanitizeParams(params));
+    if (client.getPendingCount() >= AUTO_FLUSH_BATCH) {
+      void client.flush();
+    }
   } catch {
     /* SDK 未就绪或上报失败不挡玩 */
   }
+}
+
+function mapPlatform(): string {
+  if (Platform.name === 'douyin') return 'douyin';
+  if (Platform.name === 'wechat') return 'wechat';
+  return Platform.isMinigame ? 'unknown' : 'h5';
+}
+
+function resolveEnv(): AnalyticsEnv {
+  if (Platform.isDevtools) return 'devtools';
+  return resolveAppVersion(typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '1.0.1').envVersion;
+}
+
+function buildDeviceInfo(): {
+  brand: string;
+  model: string;
+  system: string;
+  sdk_version: string;
+  screen_w: number;
+  screen_h: number;
+  benchmark_level?: number;
+} {
+  const sys = Platform.getSystemInfoSync() || {};
+  const bm = typeof sys.benchmarkLevel === 'number' && Number.isFinite(sys.benchmarkLevel)
+    ? sys.benchmarkLevel
+    : undefined;
+  return {
+    brand: String(sys.brand || ''),
+    model: String(sys.model || ''),
+    system: String(sys.system || sys.platform || ''),
+    sdk_version: String(sys.SDKVersion || sys.sdkVersion || ''),
+    screen_w: Number(sys.screenWidth) || 0,
+    screen_h: Number(sys.screenHeight) || 0,
+    ...(bm !== undefined ? { benchmark_level: bm } : {}),
+  };
 }
 
 /** SDK 初始化：main.ts 启动尽早调用；此时不要打 session_start。 */
 export function initAnalytics(opts?: { endpoint?: string; userId?: string; debug?: boolean }): void {
   if (inited) return;
 
-  Analytics.init({
-    endpoint: opts?.endpoint || ANALYTICS_ENDPOINT,
+  const buildVer = typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '1.0.1';
+  client.init({
     gameKey: BASE_GAME_KEY,
-    appVersion: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.1.0',
+    appVersion: buildVer,
     platform: mapPlatform(),
-    deviceInfo: buildDeviceInfo(),
-    initialUserId: opts?.userId,
-    transport: { request: Platform.request.bind(Platform) },
+    env: resolveEnv(),
+    device: buildDeviceInfo(),
     storage: {
       get: Platform.getStorageSync.bind(Platform),
       set: Platform.setStorageSync.bind(Platform),
       remove: Platform.removeStorageSync.bind(Platform),
     },
-    lifecycle: { onHide: Platform.onHide.bind(Platform) },
-    debug: opts?.debug ?? Platform.isDevtools,
+    transport: {
+      request: (reqOpts) => Platform.request({
+        url: reqOpts.url,
+        method: reqOpts.method === 'GET' ? 'GET' : 'POST',
+        data: reqOpts.data,
+        headers: reqOpts.headers,
+        timeoutMs: reqOpts.timeoutMs,
+      }),
+    },
+    autoCaptureAttribution: true,
+    autoRefreshNetwork: true,
   });
 
+  if (opts?.userId) {
+    client.setUserId(opts.userId, { trackLogin: false });
+  }
+
+  client.installGlobalErrorHook();
+
+  if (!flushTimer) {
+    flushTimer = globalThis.setInterval(() => {
+      if (client.getPendingCount() > 0) void client.flush();
+    }, AUTO_FLUSH_INTERVAL_MS);
+  }
+
   inited = true;
-  console.log(`[analytics] init gameKey=${BASE_GAME_KEY} platform=${mapPlatform()}`);
+  console.log(
+    `[analytics] init gameKey=${BASE_GAME_KEY} platform=${mapPlatform()} version=${client.getResolvedVersion()} env=${client.getResolvedEnv()}`,
+  );
 }
 
 /** 登录拿到 openid 后调用；SDK 内部自动 track login + flush */
 export function setAnalyticsUserId(userId: string): void {
   if (!inited) return;
-  Analytics.setUserId(userId || '');
+  client.setUserId(userId || '');
   if (userId) {
+    void client.flush();
     console.log(`[analytics] setUserId userId=${userId}`);
   } else {
     console.warn('[analytics] setUserId skipped: empty userId');
   }
 }
 
+export function flushAnalytics(): Promise<boolean> {
+  if (!inited) return Promise.resolve(false);
+  return client.flush();
+}
+
 export const analytics = {
   track,
 
+  flush(): Promise<boolean> {
+    return flushAnalytics();
+  },
+
+  trackBootMilestone(stage: string, elapsedMs?: number, extra: AnalyticsParams = {}): void {
+    if (!inited) return;
+    client.trackBootMilestone(stage, elapsedMs, sanitizeParams(extra));
+  },
+
   trackSessionStart(params: AnalyticsParams = {}): void {
-    track(EVENT_NAMES.SESSION_START, {
-      entry: 'main',
-      with_user_id: false,
-      ...params,
-    });
+    if (!inited) return;
+    const entry = typeof params.entry === 'string' ? params.entry : 'main';
+    const syncStatus = typeof params.cloud_sync_status === 'string' ? params.cloud_sync_status : 'unknown';
+    client.trackSessionStart(entry, syncStatus);
+    void client.flush();
   },
 
   trackSessionEnd(reasonOrParams: string | AnalyticsParams = 'app-hide'): void {
-    const params = typeof reasonOrParams === 'string'
-      ? { reason: reasonOrParams }
-      : reasonOrParams;
-    track(EVENT_NAMES.SESSION_END, params);
+    if (!inited) return;
+    const reason = typeof reasonOrParams === 'string'
+      ? reasonOrParams
+      : String(reasonOrParams.reason || 'app-hide');
+    const explicitDur = typeof reasonOrParams === 'object' && typeof reasonOrParams.duration_ms === 'number'
+      ? reasonOrParams.duration_ms
+      : undefined;
+    client.trackSessionEnd(reason, explicitDur);
+    void client.flush();
   },
 
-  trackAppShow(params: AnalyticsParams = {}): void {
-    track(EVENT_NAMES.APP_SHOW, params);
+  trackAppShow(params: AnalyticsParams = {}, launchOptions?: MiniGameLaunchOptionsSnapshot | null): void {
+    if (!inited) return;
+    const bgMs = typeof params.background_ms === 'number' ? params.background_ms : 0;
+    client.trackAppShow(bgMs, launchOptions);
   },
 
   trackAppError(error: unknown, extra: AnalyticsParams = {}): void {
-    const err = error as { message?: string; errMsg?: string; stack?: string; errCode?: number };
-    track(EVENT_NAMES.APP_ERROR, {
-      err_msg: String(err?.message || err?.errMsg || error || 'unknown').slice(0, 240),
-      err_code: err?.errCode == null ? -1 : Number(err.errCode),
-      stack: err?.stack ? String(err.stack).slice(0, 500) : '',
-      ...extra,
-    });
+    if (!inited) return;
+    const err = error as { message?: string; errMsg?: string; stack?: string };
+    const msg = String(err?.message || err?.errMsg || error || 'unknown');
+    const src = typeof extra.source === 'string' ? extra.source : 'js';
+    const stack = err?.stack ? String(err.stack) : '';
+    client.trackAppError(msg, src, stack);
   },
 
   trackTutorialStep(stepId: string, params: {
@@ -122,14 +238,14 @@ export const analytics = {
     status?: 'done' | 'skip';
     durationMs?: number;
   } & AnalyticsParams): void {
+    if (!inited) return;
     const { stepIndex, status, durationMs, ...extra } = params;
-    track(EVENT_NAMES.TUTORIAL_STEP, {
-      step_id: stepId,
+    client.trackTutorialStep(stepId, sanitizeParams({
       step_index: Math.max(1, Math.floor(stepIndex)),
       status: status || 'done',
       ...(durationMs != null ? { duration_ms: Math.max(0, Math.floor(durationMs)) } : {}),
       ...extra,
-    });
+    }), true);
   },
 
   trackQuestStart(questId: string, questType: string, extra: AnalyticsParams = {}): void {
@@ -157,52 +273,46 @@ export const analytics = {
     });
   },
 
+  trackAdEntryShow(scene: string, extra: AnalyticsParams = {}): void {
+    if (!inited) return;
+    client.trackAdEntryShow(scene, 'reward', sanitizeParams(extra));
+  },
+
   trackAdRequest(scene: string, extra: AnalyticsParams = {}): void {
-    track(EVENT_NAMES.AD_REQUEST, { scene, ad_type: 'reward', ...extra });
+    if (!inited) return;
+    client.trackAdRequest(scene, 'reward', '', sanitizeParams(extra));
   },
 
   trackAdShow(scene: string, extra: AnalyticsParams = {}): void {
-    track(EVENT_NAMES.AD_SHOW, { scene, ad_type: 'reward', ...extra });
+    if (!inited) return;
+    client.trackAdShow(scene, 'reward', '', sanitizeParams(extra));
   },
 
   trackAdClose(scene: string, isEnded: boolean, extra: AnalyticsParams = {}): void {
-    track(EVENT_NAMES.AD_CLOSE, { scene, ad_type: 'reward', is_ended: isEnded, ...extra });
+    if (!inited) return;
+    client.trackAdClose(scene, isEnded, 'reward', '', sanitizeParams({ is_ended: isEnded, ...extra }));
   },
 
   trackAdError(scene: string, errCode: number, errMsg: string, extra: AnalyticsParams = {}): void {
-    track(EVENT_NAMES.AD_ERROR, {
-      scene,
-      ad_type: 'reward',
-      err_code: Number(errCode),
-      err_msg: String(errMsg || 'unknown').slice(0, 240),
-      ...extra,
-    });
+    if (!inited) return;
+    client.trackAdError(scene, Number(errCode), String(errMsg || 'unknown'), 'reward', '', sanitizeParams(extra));
+  },
+
+  trackCurrencyChange(currency: string, delta: number, balanceAfter: number, reason: string, extra: AnalyticsParams = {}): void {
+    if (!inited) return;
+    client.trackCurrencyChange(currency, delta, balanceAfter, reason, sanitizeParams(extra));
+  },
+
+  trackPurchaseComplete(orderId: string, productId: string, amountCny: number, extra: AnalyticsParams = {}): void {
+    if (!inited) return;
+    client.trackPurchaseComplete(orderId, productId, amountCny, 'CNY', sanitizeParams(extra));
   },
 
   trackShareAppMessage(entryPoint: string, extra: AnalyticsParams = {}): void {
-    track(EVENT_NAMES.SHARE_APP_MESSAGE, { entry_point: entryPoint, ...extra });
+    track(EVENT_NAMES.SHARE_APP_MESSAGE, { scene: entryPoint, entry_point: entryPoint, ...extra });
   },
 
   trackShareTimeline(entryPoint: string, extra: AnalyticsParams = {}): void {
-    track(EVENT_NAMES.SHARE_TIMELINE, { entry_point: entryPoint, ...extra });
+    track(EVENT_NAMES.SHARE_TIMELINE, { scene: entryPoint, entry_point: entryPoint, ...extra });
   },
 };
-
-function mapPlatform(): PlatformName {
-  if (Platform.name === 'douyin') return 'douyin';
-  if (Platform.name === 'wechat') return 'wechat';
-  return Platform.isMinigame ? 'unknown' : 'h5';
-}
-
-function buildDeviceInfo(): DeviceInfo {
-  const sys = Platform.getSystemInfoSync() || {};
-  return {
-    brand: String(sys.brand || ''),
-    model: String(sys.model || ''),
-    system: String(sys.system || sys.platform || ''),
-    sdkVersion: String(sys.SDKVersion || sys.sdkVersion || ''),
-    screenWidth: Number(sys.screenWidth) || 0,
-    screenHeight: Number(sys.screenHeight) || 0,
-    network: 'unknown',
-  };
-}

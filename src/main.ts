@@ -1,6 +1,8 @@
 import '@/core/pixiUnsafeEvalPatch';
+import { DEFAULT_PUBLISH_AUTH_BASE_URL, PublishAuth, createAutoMiniGameAdapters } from '@gp/publish-sdk';
 import { analytics, initAnalytics, setAnalyticsUserId } from '@/analytics';
 import { BACKEND_ENABLED, SAVE_KEY } from '@/config/CloudConfig';
+import { BASE_GAME_KEY } from '@/config/gameKeyScope';
 import { EV } from '@/config/events';
 import { AudioManager } from '@/core/AudioManager';
 import { BackendService } from '@/core/BackendService';
@@ -47,22 +49,50 @@ function installErrorHooks(): void {
   };
 }
 
-function logDevAccountIdentity(): void {
+async function resolvePublishAuthUserId(timeoutMs = 5000): Promise<{ userId: string; openId: string; unionId: string }> {
+  try {
+    const adapters = createAutoMiniGameAdapters();
+    PublishAuth.init({
+      gameKey: BASE_GAME_KEY,
+      authBaseUrl: DEFAULT_PUBLISH_AUTH_BASE_URL,
+      host: adapters.host,
+      transport: adapters.transport,
+      storage: adapters.storage,
+    });
+    const session = await Promise.race([
+      PublishAuth.login(),
+      new Promise<null>((resolve) => globalThis.setTimeout(() => resolve(null), timeoutMs)),
+    ]);
+    if (session && session.userId) {
+      return {
+        userId: session.userId,
+        openId: session.openId || '',
+        unionId: session.unionId || '',
+      };
+    }
+  } catch (err) {
+    console.warn('[duanju] PublishAuth 统一登录回退（不挡进游）:', err);
+  }
+  return { userId: '', openId: '', unionId: '' };
+}
+
+function logDevAccountIdentity(authIdentity?: { userId: string; openId: string; unionId: string }): void {
   if (!Platform.isDevtools && Platform.isMinigame) return;
   const cached = BackendService.peekCachedIdentity();
-  const userId = CloudSyncManager.userId || cached.userId;
-  const openId = CloudSyncManager.openId || cached.openId;
+  const userId = authIdentity?.userId || CloudSyncManager.userId || cached.userId;
+  const openId = authIdentity?.openId || CloudSyncManager.openId || cached.openId;
   const anonId = Platform.getStorageSync('__gp_analytics_anonymous_id__') || '';
   const saveKey = Platform.storageKey(SAVE_KEY);
   const envLabel = Platform.isDevtools ? `${Platform.name} (devtools)` : Platform.name;
   const openIdDisplay = openId
-    || (BACKEND_ENABLED ? '(登录未返回 openid)' : '(BACKEND_ENABLED=false，后端 duanju-api 未开启，暂无法换取微信 openid)');
+    || (BACKEND_ENABLED ? '(登录未返回 openid)' : '(PublishAuth 未返回 openid，当前以匿名标识上报)');
   console.log(
     [
       '[duanju] ========== 模拟器登录账号信息 ==========',
       `[duanju] platform    : ${envLabel}`,
       `[duanju] openid      : ${openIdDisplay}`,
-      `[duanju] userId      : ${userId || '(未登录后端)'}`,
+      `[duanju] userId      : ${userId || '(未登录)'}`,
+      `[duanju] unionId     : ${authIdentity?.unionId || '(无)'}`,
       `[duanju] anonymousId : ${anonId || '(未生成)'}  <-- 经分埋点当前账号标识`,
       `[duanju] saveKey     : ${saveKey}`,
       '[duanju] =========================================',
@@ -72,6 +102,7 @@ function logDevAccountIdentity(): void {
 
 async function main(): Promise<void> {
   initAnalytics();
+  analytics.trackBootMilestone('boot_start', 0);
   installErrorHooks();
 
   const canvas = (typeof GameGlobal !== 'undefined' && GameGlobal.canvas)
@@ -100,8 +131,17 @@ async function main(): Promise<void> {
     loading.setProgress(0.05 + done / Math.max(1, total) * 0.4);
   });
   const startupSync = await CloudSyncManager.awaitStartupSync();
-  if (CloudSyncManager.userId) setAnalyticsUserId(CloudSyncManager.userId);
-  logDevAccountIdentity();
+  let resolvedUserId = CloudSyncManager.userId;
+  let authIdentity = { userId: resolvedUserId, openId: CloudSyncManager.openId, unionId: '' };
+  if (!resolvedUserId && Platform.isMinigame) {
+    authIdentity = await resolvePublishAuthUserId(5000);
+    resolvedUserId = authIdentity.userId;
+  }
+  if (resolvedUserId) {
+    setAnalyticsUserId(resolvedUserId);
+    analytics.trackBootMilestone('login_ok');
+  }
+  logDevAccountIdentity(authIdentity);
   loading.setProgress(0.5);
 
   SaveManager.load();
@@ -130,6 +170,7 @@ async function main(): Promise<void> {
   SceneManager.switchTo('home');
   GameState.start();
   AudioManager.playBgm('home');
+  analytics.trackBootMilestone('home_ready');
 
   // 首帧之后再挂分享菜单，太早调用真机会静默失败；自动随机匹配 4 组 5:4 分享图与文案
   globalThis.setTimeout(() => {
@@ -139,7 +180,7 @@ async function main(): Promise<void> {
   analytics.trackSessionStart({
     entry: 'main_boot',
     cloud_sync_status: startupSync.status,
-    with_user_id: !!CloudSyncManager.userId,
+    with_user_id: !!resolvedUserId,
   });
 
   let lastHideAt = 0;
@@ -150,10 +191,13 @@ async function main(): Promise<void> {
     analytics.trackSessionEnd('app-hide');
     lastHideAt = Date.now();
   });
-  Platform.onShow(() => {
+  Platform.onShow((showRes) => {
     Game.resume();
-    if (lastHideAt > 0) {
-      analytics.trackAppShow({ from_background: true, background_ms: Math.max(0, Date.now() - lastHideAt) });
+    if (lastHideAt > 0 || showRes) {
+      analytics.trackAppShow(
+        { from_background: lastHideAt > 0, background_ms: lastHideAt > 0 ? Math.max(0, Date.now() - lastHideAt) : 0 },
+        showRes && typeof showRes === 'object' ? showRes : null,
+      );
     }
   });
 

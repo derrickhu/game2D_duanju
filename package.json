@@ -1,6 +1,6 @@
 {
   "name": "game2d-duanju",
-  "version": "0.1.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "短剧逆袭女性向小游戏 - 微信小游戏",
   "scripts": {
@@ -13,7 +13,7 @@
   },
   "license": "ISC",
   "dependencies": {
-    "@gp/analytics-sdk": "file:../game-analysis/packages/analytics-sdk",
+    "@gp/publish-sdk": "file:../publish_sdk/packages/sdk-ts",
     "@pixi/unsafe-eval": "^7.3.2",
     "pixi.js": "^7.3.2"
   },
