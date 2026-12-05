@@ -20,8 +20,13 @@ ensureUnsafeEvalPatch();
 (PIXI.Text as any).defaultResolution = 2;
 
 const IDLE_FPS = 30;
-const ACTIVE_FPS = 50;
+const ACTIVE_FPS = 60;
 const DEFAULT_BOOST_MS = 1800;
+
+function getMinigameApi(): any {
+  const g: any = globalThis as any;
+  return g.tt ?? g.wx ?? null;
+}
 
 class GameClass {
   app!: PIXI.Application;
@@ -44,6 +49,8 @@ class GameClass {
   private _initialized = false;
   private _paused = false;
   private _boostUntil = 0;
+  private _targetFps = 0;
+  private _firstTickLogged = false;
   private _canvas: any = null;
   private _viewportListeners = new Set<() => void>();
   readonly _uid = Math.random().toString(36).slice(2, 8);
@@ -154,12 +161,15 @@ class GameClass {
     this.stage.scale.set(this.scale, this.scale);
     this.stage.position.set(this.contentOffsetX * this.dpr, this.contentOffsetY * this.dpr);
 
-    this.ticker.maxFPS = IDLE_FPS;
     this.boostFps(2200);
     this.ticker.add(() => {
+      if (!this._firstTickLogged) {
+        this._firstTickLogged = true;
+        console.log(`[Game] 首帧渲染心跳正常 dt=${this.ticker.deltaMS.toFixed(1)}ms targetFps=${this._targetFps}`);
+      }
       if (this._boostUntil > 0 && Date.now() > this._boostUntil) {
         this._boostUntil = 0;
-        this.ticker.maxFPS = IDLE_FPS;
+        this._applyTargetFps(IDLE_FPS);
       }
       TweenManager.update(this.ticker.deltaMS / 1000);
     });
@@ -186,16 +196,33 @@ class GameClass {
     this._initialized = true;
     this._bindResize();
     this._bindPowerControls(canvas);
+    try { (this.app?.renderer as any)?.render?.(this.stage); } catch (_) {}
     console.log(`[Game] 初始化完成 viewport=${this.screenWidth}x${this.screenHeight} dpr=${this.dpr} aa=${useAntialias} scale=${this.scale.toFixed(2)} safeTop=${this.safeTop}`);
   }
 
-  /** 交互/动效期间短时提频至 50fps，静止后自动回落 30fps 控温降耗 */
+  /**
+   * 动态控帧：交互/动效期间提频至 60fps，静止后回落 30fps 控温降耗。
+   * 注意：微信/抖音小游戏真机严禁设置 `PIXI.Ticker.maxFPS`（iOS 上 rAF 时间戳与 performance.now()
+   * 时钟基准不一致，会导致 Ticker._lastFrame 算出负 delta 永久跳过渲染导致黑屏）；
+   * 小游戏端统一通过宿主原生 `setPreferredFramesPerSecond` 控帧。
+   */
+  private _applyTargetFps(fps: number): void {
+    if (this._targetFps === fps) return;
+    this._targetFps = fps;
+    const api = getMinigameApi();
+    if (api) {
+      try { api.setPreferredFramesPerSecond?.(fps); } catch (_) {}
+      return;
+    }
+    if (this.ticker) {
+      this.ticker.maxFPS = fps;
+    }
+  }
+
   boostFps(durationMs = DEFAULT_BOOST_MS): void {
     const until = Date.now() + Math.max(200, durationMs);
     if (until > this._boostUntil) this._boostUntil = until;
-    if (this.ticker && this.ticker.maxFPS !== ACTIVE_FPS) {
-      this.ticker.maxFPS = ACTIVE_FPS;
-    }
+    this._applyTargetFps(ACTIVE_FPS);
   }
 
   /** 切后台时彻底停表，杜绝熄屏/切出微信后继续空转烧机 */
@@ -210,6 +237,7 @@ class GameClass {
     this._paused = false;
     try { this.ticker?.start(); } catch (_) {}
     this.boostFps(1400);
+    try { (this.app?.renderer as any)?.render?.(this.stage); } catch (_) {}
   }
 
   onViewportChange(listener: () => void): () => void {
@@ -227,7 +255,7 @@ class GameClass {
   }
 
   private _readViewport(): void {
-    const api: any = (globalThis as any).wx ?? (globalThis as any).tt ?? null;
+    const api = getMinigameApi();
     let sysInfo: any = null;
     let capsule: any = null;
     try { sysInfo = api?.getSystemInfoSync?.() ?? null; } catch (_) {}
@@ -264,7 +292,7 @@ class GameClass {
   }
 
   private _bindResize(): void {
-    const api: any = (globalThis as any).wx ?? (globalThis as any).tt ?? null;
+    const api = getMinigameApi();
     const onResize = (): void => {
       this._readViewport();
       const realWidth = Math.round(this.screenWidth * this.dpr);
@@ -288,7 +316,7 @@ class GameClass {
   }
 
   private _bindPowerControls(canvas: any): void {
-    const api: any = (globalThis as any).tt ?? (globalThis as any).wx ?? null;
+    const api = getMinigameApi();
     if (api) {
       try { api.onTouchStart?.(() => this.boostFps()); } catch (_) {}
       try { api.onTouchMove?.(() => this.boostFps(1200)); } catch (_) {}
