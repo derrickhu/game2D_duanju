@@ -115,6 +115,7 @@ export function makeJewelButton(opts: {
         Game.ticker.remove(tick);
         return;
       }
+      if (!wrap.worldVisible) return;
       phase = (phase + Game.ticker.deltaMS / 1000) % 2.6;
       if (phase < 0.72) {
         const u = phase / 0.72;
@@ -188,6 +189,7 @@ export function makeSunburstRays(radius = 320, color = 0xFFE169, alpha = 0.28): 
       Game.ticker.remove(spin);
       return;
     }
+    if (!wrap.worldVisible) return;
     wrap.rotation += (Game.ticker.deltaMS / 1000) * 0.45;
   };
   Game.ticker.add(spin);

@@ -48,9 +48,13 @@ import { crossedThresholds } from '@/sim/unlocks';
 import { IAA_BALANCE } from '@/data/balance';
 
 const AUTOSAVE_MS = 10_000;
+/** 被动秒赚/自动营业产生的余额广播节流间隔（ms），避免每帧 60 次触发全页 UI 重算与文字上传 */
+const PASSIVE_MONEY_EMIT_MS = 240;
 
 class GameStateClass {
   private _lastSaveAt = 0;
+  private _lastMoneyEmitAt = 0;
+  private _moneyEmitDirty = false;
   private _tapTimes: number[] = [];
   private _comboUntil = 0;
   private _autoTapAcc = 0;
@@ -642,7 +646,7 @@ class GameStateClass {
     this._mutate(() => {
       A.tick(this.save, dt, now);
       tickOnlineSeconds(this.save, dt, now);
-    });
+    }, { throttleMoney: true, now });
     if (this.save.stockNextTickAt !== prevStockTick) {
       EventBus.emit(EV.stockChanged);
     }
@@ -656,29 +660,44 @@ class GameStateClass {
           const tapRes = A.tapInteractive(this.save, now, false);
           recordDailyProgress(this.save, 'tap', 1, now);
           return tapRes;
-        });
+        }, { throttleMoney: true, now });
         EventBus.emit(EV.autoTapPulse, r);
       }
     } else {
       this._autoTapAcc = 0;
     }
+    if (this._moneyEmitDirty && now - this._lastMoneyEmitAt >= PASSIVE_MONEY_EMIT_MS) {
+      this._moneyEmitDirty = false;
+      this._lastMoneyEmitAt = now;
+      EventBus.emit(EV.moneyChanged);
+    }
     if (now - this._lastSaveAt > AUTOSAVE_MS) this.flush();
   }
 
-  private _mutate<T>(fn: () => T): T {
+  private _mutate<T>(fn: () => T, opts?: { throttleMoney?: boolean; now?: number }): T {
     const before = this.save.netWorth;
     const moneyBefore = this.save.money;
     const rosesBefore = this.save.roses;
     const inspBefore = this.save.inspiration;
     const result = fn();
-    if (this.save.money !== moneyBefore) EventBus.emit(EV.moneyChanged);
+    if (this.save.money !== moneyBefore) {
+      if (opts?.throttleMoney) {
+        this._moneyEmitDirty = true;
+      } else {
+        this._moneyEmitDirty = false;
+        this._lastMoneyEmitAt = opts?.now ?? Date.now();
+        EventBus.emit(EV.moneyChanged);
+      }
+    }
     if (this.save.roses !== rosesBefore) EventBus.emit(EV.rosesChanged);
     if (this.save.inspiration !== inspBefore) EventBus.emit(EV.inspirationChanged);
     if (this.save.netWorth > before) this._emitCrossed(before, this.save.netWorth);
-    const newlyUnlocked: FeatureId[] = syncNewlyUnlockedFeatures(this.save);
-    if (newlyUnlocked.length > 0) {
-      EventBus.emit(EV.featureUnlocked, newlyUnlocked);
-      EventBus.emit(EV.saveChanged);
+    if (!opts?.throttleMoney || this.save.netWorth > before) {
+      const newlyUnlocked: FeatureId[] = syncNewlyUnlockedFeatures(this.save);
+      if (newlyUnlocked.length > 0) {
+        EventBus.emit(EV.featureUnlocked, newlyUnlocked);
+        EventBus.emit(EV.saveChanged);
+      }
     }
     return result;
   }

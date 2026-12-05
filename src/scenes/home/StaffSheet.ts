@@ -131,6 +131,7 @@ export class StaffSheet extends PIXI.Container {
   open(): void {
     this._isOpen = true;
     this.visible = true;
+    Game.boostFps(800);
     OverlayManager.bringToFront();
     this._area = this._defaultArea();
     AudioManager.play('ui_open');
@@ -149,18 +150,28 @@ export class StaffSheet extends PIXI.Container {
     this.relayout();
     TweenManager.cancelTarget(this);
     this.alpha = 0;
-    TweenManager.to({ target: this, props: { alpha: 1 }, duration: 0.2, ease: Ease.easeOutQuad });
+    TweenManager.to({
+      target: this,
+      props: { alpha: 1 },
+      duration: 0.2,
+      ease: Ease.easeOutQuad,
+      onComplete: () => {
+        if (this._isOpen && this.visible) OverlayManager.setFullscreenOpaque(this, true);
+      },
+    });
   }
 
   close(silent = false): void {
     if (!this._isOpen) return;
     this._isOpen = false;
+    OverlayManager.setFullscreenOpaque(this, false);
     this._popup.close(true);
     AudioManager.playBgm('home');
     if (silent) {
       this.visible = false;
       return;
     }
+    Game.boostFps(600);
     AudioManager.play('ui_close');
     TweenManager.to({
       target: this,
@@ -291,11 +302,17 @@ export class StaffSheet extends PIXI.Container {
 
   private _refreshMoney(): void {
     const save = GameState.save;
-    this._roseTxt.text = String(save.roses);
-    this._moneyTxt.text = formatMoney(save.money);
-    this._roseTxt.scale.set(1);
-    this._moneyTxt.scale.set(1);
-    if (this._moneyTxt.width > 74) this._moneyTxt.scale.set(74 / this._moneyTxt.width);
+    const roseStr = String(save.roses);
+    if (this._roseTxt.text !== roseStr) {
+      this._roseTxt.text = roseStr;
+      this._roseTxt.scale.set(1);
+    }
+    const moneyStr = formatMoney(save.money);
+    if (this._moneyTxt.text !== moneyStr) {
+      this._moneyTxt.text = moneyStr;
+      this._moneyTxt.scale.set(1);
+      if (this._moneyTxt.width > 74) this._moneyTxt.scale.set(74 / this._moneyTxt.width);
+    }
   }
 
   /** 6 大城区 2D 彩绘珐琅切页标签 */

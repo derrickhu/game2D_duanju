@@ -144,12 +144,14 @@ async function main(): Promise<void> {
 
   let lastHideAt = 0;
   Platform.onHide(() => {
+    Game.pause();
     GameState.flush();
     void CloudSyncManager.flushNow('hide');
     analytics.trackSessionEnd('app-hide');
     lastHideAt = Date.now();
   });
   Platform.onShow(() => {
+    Game.resume();
     if (lastHideAt > 0) {
       analytics.trackAppShow({ from_background: true, background_ms: Math.max(0, Date.now() - lastHideAt) });
     }

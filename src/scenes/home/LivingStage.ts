@@ -13,12 +13,11 @@ import {
 import { Game } from '@/core/Game';
 import type { OutfitId } from '@/data/world';
 import { AnimatedFrameActor } from './AnimatedFrameActor';
-import { drawDiamondStar } from '@/ui/EditorialIcons';
 import { verticalGradientTexture } from '@/ui/theme';
 import { applyFit, fitCover, gameTexture, isTextureReady, whenTextureReady } from '@/utils/assets';
 
 interface Mote {
-  g: PIXI.Graphics;
+  sp: PIXI.Sprite;
   x: number;
   y: number;
   vy: number;
@@ -50,11 +49,39 @@ interface ShockRing {
   t: number;
   dur: number;
   maxR: number;
-  color: number;
 }
 
 const GRAVITY = 1580;
-const MAX_PARTICLES = 56;
+const MAX_PARTICLES = 40;
+const UNIT_RING_R = 100;
+
+let _moteTex: PIXI.Texture | null = null;
+/** 共享 16×16 柔光星尘微纹理：全部漂浮微粒合批为 1 次 DrawCall，替代 16 个独立 Graphics */
+function getSharedMoteTexture(): PIXI.Texture {
+  if (_moteTex) return _moteTex;
+  const sz = 16;
+  const half = (sz - 1) / 2;
+  const pixels = new Uint8Array(sz * sz * 4);
+  for (let y = 0; y < sz; y++) {
+    for (let x = 0; x < sz; x++) {
+      const dx = (x - half) / half;
+      const dy = (y - half) / half;
+      const dist = Math.hypot(dx, dy);
+      const a = dist >= 1 ? 0 : Math.pow(1 - dist, 1.8);
+      const idx = (y * sz + x) * 4;
+      // 暖香槟金 PMA 像素
+      pixels[idx] = Math.round(255 * a);
+      pixels[idx + 1] = Math.round(244 * a);
+      pixels[idx + 2] = Math.round(196 * a);
+      pixels[idx + 3] = Math.round(255 * a);
+    }
+  }
+  const base = PIXI.BaseTexture.fromBuffer(pixels, sz, sz);
+  base.alphaMode = PIXI.ALPHA_MODES.PMA;
+  base.scaleMode = PIXI.SCALE_MODES.LINEAR;
+  _moteTex = new PIXI.Texture(base);
+  return _moteTex;
+}
 
 export class LivingStage extends PIXI.Container {
   private readonly _shakeRoot = new PIXI.Container();
@@ -77,7 +104,9 @@ export class LivingStage extends PIXI.Container {
 
   private readonly _motes: Mote[] = [];
   private readonly _particles: BurstParticle[] = [];
+  private readonly _spritePool: PIXI.Sprite[] = [];
   private readonly _rings: ShockRing[] = [];
+  private readonly _ringPool: PIXI.Graphics[] = [];
   private _onCoinArriveWallet: (() => void) | null = null;
 
   constructor(onStageTap: (e: PIXI.FederatedPointerEvent) => void) {
@@ -261,7 +290,7 @@ export class LivingStage extends PIXI.Container {
       this._shakeRoot.position.set(0, 0);
     }
 
-    // 漂浮星尘微粒
+    // 漂浮星尘微粒（合批 1 DrawCall）
     const W = Game.logicWidth;
     const H = Game.logicHeight;
     for (const m of this._motes) {
@@ -270,35 +299,32 @@ export class LivingStage extends PIXI.Container {
         m.y = H * 0.78;
         m.x = W * (0.12 + Math.random() * 0.76);
       }
-      m.g.position.set(m.x + Math.sin(this._time * 1.7 + m.phase) * m.amp, m.y);
-      m.g.alpha = m.maxAlpha * (0.55 + 0.45 * Math.sin(this._time * 2.6 + m.phase));
+      m.sp.position.set(m.x + Math.sin(this._time * 1.7 + m.phase) * m.amp, m.y);
+      m.sp.alpha = m.maxAlpha * (0.55 + 0.45 * Math.sin(this._time * 2.6 + m.phase));
     }
 
-    // 金色冲击波环扩散
+    // 金色冲击波环扩散（仅改 scale/alpha，零每帧 Graphics.clear() 与对象回收复用）
     for (let i = this._rings.length - 1; i >= 0; i--) {
       const r = this._rings[i];
       r.t += clampedDt / r.dur;
       if (r.t >= 1) {
-        r.g.destroy();
+        r.g.visible = false;
+        this._ringPool.push(r.g);
         this._rings.splice(i, 1);
         continue;
       }
       const ease = 1 - (1 - r.t) * (1 - r.t);
       const rad = 16 + r.maxR * ease;
-      const alpha = (1 - r.t) * 0.85;
-      r.g.clear()
-        .lineStyle(5 * (1 - r.t * 0.6), r.color, alpha)
-        .drawCircle(0, 0, rad)
-        .lineStyle(2, 0xFFFFFF, alpha * 0.9)
-        .drawCircle(0, 0, rad * 0.76);
+      r.g.scale.set(rad / UNIT_RING_R);
+      r.g.alpha = (1 - r.t) * 0.85;
     }
 
-    // 物理抛物线钞票/金钻/花瓣喷泉更新
+    // 物理抛物线钞票/金钻/花瓣喷泉更新（Sprite 对象池复用，零频繁 destroy/new GC）
     for (let i = this._particles.length - 1; i >= 0; i--) {
       const pt = this._particles[i];
       pt.life += clampedDt;
       if (pt.life >= pt.maxLife) {
-        pt.sp.destroy();
+        this._recycleParticleSprite(pt.sp);
         this._particles.splice(i, 1);
         continue;
       }
@@ -308,7 +334,7 @@ export class LivingStage extends PIXI.Container {
         const dy = pt.targetY - pt.y;
         const dist = Math.hypot(dx, dy);
         if (dist < 26) {
-          pt.sp.destroy();
+          this._recycleParticleSprite(pt.sp);
           this._particles.splice(i, 1);
           this._onCoinArriveWallet?.();
           continue;
@@ -336,33 +362,50 @@ export class LivingStage extends PIXI.Container {
   private _initMotes(): void {
     const W = Game.logicWidth;
     const H = Game.logicHeight;
-    for (let i = 0; i < 16; i++) {
-      const g = new PIXI.Graphics();
-      if (i % 3 === 0) {
-        drawDiamondStar(g, 0, 0, 5 + (i % 3) * 1.6, 0xFFF4C4, 0.92);
-      } else {
-        g.beginFill(0xFFF3C8, 0.85).drawCircle(0, 0, 2.4 + (i % 3) * 1.2).endFill();
-      }
+    const tex = getSharedMoteTexture();
+    for (let i = 0; i < 12; i++) {
+      const sp = new PIXI.Sprite(tex);
+      sp.anchor.set(0.5);
+      const sz = i % 3 === 0 ? 11 + (i % 3) * 2.5 : 7 + (i % 3) * 2.2;
+      sp.width = sz;
+      sp.height = sz;
       const m: Mote = {
-        g,
+        sp,
         x: W * (0.12 + Math.random() * 0.76),
         y: H * (0.20 + Math.random() * 0.56),
         vy: 16 + Math.random() * 18,
         amp: 8 + Math.random() * 12,
         phase: Math.random() * Math.PI * 2,
-        maxAlpha: 0.42 + Math.random() * 0.34,
+        maxAlpha: 0.48 + Math.random() * 0.34,
       };
-      this._vfxLayer.addChild(g);
+      this._vfxLayer.addChild(sp);
       this._motes.push(m);
     }
   }
 
+  private _recycleParticleSprite(sp: PIXI.Sprite): void {
+    sp.visible = false;
+    this._spritePool.push(sp);
+  }
+
   private _spawnShockRing(x: number, y: number, color: number, maxR: number): void {
-    const g = new PIXI.Graphics();
+    let g = this._ringPool.pop();
+    if (!g) {
+      // 白底双环只画一次，运行期通过 tint/scale/alpha 复用，零每帧 clear()
+      g = new PIXI.Graphics()
+        .lineStyle(5, 0xFFFFFF, 1)
+        .drawCircle(0, 0, UNIT_RING_R)
+        .lineStyle(2.4, 0xFFFFFF, 0.88)
+        .drawCircle(0, 0, UNIT_RING_R * 0.76);
+      g.blendMode = PIXI.BLEND_MODES.ADD;
+      this._ringLayer.addChild(g);
+    }
+    g.tint = color;
     g.position.set(x, y);
-    g.blendMode = PIXI.BLEND_MODES.ADD;
-    this._ringLayer.addChild(g);
-    this._rings.push({ g, t: 0, dur: 0.28, maxR, color });
+    g.scale.set(16 / UNIT_RING_R);
+    g.alpha = 0.85;
+    g.visible = true;
+    this._rings.push({ g, t: 0, dur: 0.28, maxR });
   }
 
   private _spawnFountain(x: number, y: number, walletDst: PIXI.Point | undefined, count: number, isCrit: boolean): void {
@@ -377,16 +420,24 @@ export class LivingStage extends PIXI.Container {
     for (let i = 0; i < count; i++) {
       if (this._particles.length >= MAX_PARTICLES) {
         const oldest = this._particles.shift();
-        oldest?.sp.destroy();
+        if (oldest) this._recycleParticleSprite(oldest.sp);
       }
       const pick = texPool[i % texPool.length];
       const tex = gameTexture(pick.path);
-      const sp = new PIXI.Sprite(tex);
-      sp.anchor.set(0.5);
+      let sp = this._spritePool.pop();
+      if (!sp) {
+        sp = new PIXI.Sprite(tex);
+        sp.anchor.set(0.5);
+        this._particleLayer.addChild(sp);
+      } else {
+        sp.texture = tex;
+        sp.visible = true;
+      }
       const baseScale = isTextureReady(tex) ? pick.size / Math.max(tex.width, tex.height) : 0.42;
       sp.scale.set(baseScale);
       sp.position.set(x, y);
-      this._particleLayer.addChild(sp);
+      sp.rotation = 0;
+      sp.alpha = 1;
 
       // 扇形向上喷射初速度（真实物理抛物线撒钱！）
       const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.45;

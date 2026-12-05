@@ -160,6 +160,7 @@ export abstract class Page extends PIXI.Container {
     const wasOpen = this._isOpen;
     this._isOpen = true;
     this.visible = true;
+    Game.boostFps(800);
     OverlayManager.bringToFront();
     if (!wasOpen) AudioManager.play('ui_open');
     this.onOpen();
@@ -168,13 +169,22 @@ export abstract class Page extends PIXI.Container {
     TweenManager.cancelTarget(this.body);
     this.alpha = 0;
     this.body.y = 20;
-    TweenManager.to({ target: this, props: { alpha: 1 }, duration: 0.2, ease: Ease.easeOutQuad });
+    TweenManager.to({
+      target: this,
+      props: { alpha: 1 },
+      duration: 0.2,
+      ease: Ease.easeOutQuad,
+      onComplete: () => {
+        if (this._isOpen && this.visible) OverlayManager.setFullscreenOpaque(this, true);
+      },
+    });
     TweenManager.to({ target: this.body, props: { y: 0 }, duration: 0.24, ease: Ease.easeOutQuad });
   }
 
   close(silent = false): void {
     if (!this._isOpen) return;
     this._isOpen = false;
+    OverlayManager.setFullscreenOpaque(this, false);
     this.onClose();
     TweenManager.cancelTarget(this);
     TweenManager.cancelTarget(this.body);
@@ -184,6 +194,7 @@ export abstract class Page extends PIXI.Container {
       this.body.y = 0;
       return;
     }
+    Game.boostFps(600);
     AudioManager.play('ui_close');
     TweenManager.to({ target: this.body, props: { y: 16 }, duration: 0.15, ease: Ease.easeInQuad });
     TweenManager.to({
@@ -224,11 +235,17 @@ export abstract class Page extends PIXI.Container {
 
   protected refreshMoney(): void {
     const save = GameState.save;
-    this._roseTxt.text = String(save.roses);
-    this._moneyTxt.text = formatMoney(save.money);
-    this._roseTxt.scale.set(1);
-    this._moneyTxt.scale.set(1);
-    if (this._moneyTxt.width > 74) this._moneyTxt.scale.set(74 / this._moneyTxt.width);
+    const roseStr = String(save.roses);
+    if (this._roseTxt.text !== roseStr) {
+      this._roseTxt.text = roseStr;
+      this._roseTxt.scale.set(1);
+    }
+    const moneyStr = formatMoney(save.money);
+    if (this._moneyTxt.text !== moneyStr) {
+      this._moneyTxt.text = moneyStr;
+      this._moneyTxt.scale.set(1);
+      if (this._moneyTxt.width > 74) this._moneyTxt.scale.set(74 / this._moneyTxt.width);
+    }
   }
 
   protected onOpen(): void {}

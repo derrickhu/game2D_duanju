@@ -229,9 +229,15 @@ export class OutfitSheet extends Page {
     TweenManager.cancelTarget(this._figure);
     this._figure.position.set(W / 2, figBottom);
     this._figure.filters = null;
-    if (!open) applyGray(this._figure);
     this._figure.alpha = open ? 1 : 0.78;
-    showFigure(this._figure, outfitFigurePath(o.id), W * 0.78, figH, undefined, 'height');
+    showFigure(
+      this._figure,
+      outfitFigurePath(o.id),
+      W * 0.78,
+      figH,
+      open ? undefined : () => applyGray(this._figure),
+      'height',
+    );
 
     this._swipeZone.clear()
       .beginFill(0x000000, 0.001)
@@ -467,7 +473,6 @@ export class OutfitSheet extends Page {
       fig.anchor.set(0.5, 1);
       fig.position.set(THUMB_W / 2, THUMB_H - 22);
       if (!open) {
-        applyGray(fig);
         fig.alpha = 0.62;
       }
       const mask = new PIXI.Graphics()
@@ -476,7 +481,13 @@ export class OutfitSheet extends Page {
         .endFill();
       fig.mask = mask;
       t.addChild(mask, fig);
-      showFigure(fig, outfitFigurePath(o.id), THUMB_W - 14, THUMB_H - 30);
+      showFigure(
+        fig,
+        outfitFigurePath(o.id),
+        THUMB_W - 14,
+        THUMB_H - 30,
+        open ? undefined : () => applyGray(fig),
+      );
 
       // 底部深梅紫微条显示短名
       const footBg = new PIXI.Graphics()

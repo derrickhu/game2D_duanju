@@ -283,9 +283,13 @@ export class HomeScene implements Scene {
   private _topDockY = 24;
   private _tickerBound = false;
   private _hudTimer = 0;
+  private _moneyTextTimer = 0;
   private _busy = false;
-  /** 顶栏 60fps 丝滑滚动余额（平滑追赶真实余额，精确到元） */
+  /** 顶栏丝滑滚动余额（平滑追赶真实余额，10Hz 更新文本避免真机每帧 getImageData+texImage2D） */
   private _displayMoney = 0;
+  private _lastWealthFillW = -1;
+  private _lastFeverText = '';
+  private readonly _badgeCounts = new WeakMap<PIXI.Container, number>();
 
   constructor() {
     this._livingStage = new LivingStage((e) => this._onTap(e));
@@ -1276,6 +1280,11 @@ export class HomeScene implements Scene {
     const bottom = H - Game.safeBottom;
 
     this._bgFill.clear().beginFill(COLORS.bg).drawRect(0, 0, W, H).endFill();
+    // 爆单金晕仅在布局时绘制一次，运行期只调 visible/alpha，零每帧 Graphics.clear()
+    this._feverAura.clear().beginFill(0xFFE394, 1).drawCircle(W / 2, H * 0.44, W * 0.48).endFill();
+    this._feverAura.visible = GameState.feverActive;
+    this._lastWealthFillW = -1;
+    this._lastFeverText = '';
     this._livingStage.relayout();
 
     // 1. 顶部一体化状态舱布局（若在微信真机胶囊区下则自动下移避让）
@@ -1571,16 +1580,18 @@ export class HomeScene implements Scene {
     this._livingStage.setFeverActive(GameState.feverActive || GameState.autoTapActive);
     this._livingStage.update(dt);
 
-    // 顶栏 60fps 精确到元丝滑滚动印钞机！
+    // 顶栏平滑滚动印钞机：内部数值连续追赶，PIXI.Text 限制 10Hz 且仅内容变化才上传纹理（避免真机每帧 60 次 getImageData）
     const targetMoney = GameState.save.money;
     if (Math.abs(targetMoney - this._displayMoney) < 0.8) {
       this._displayMoney = targetMoney;
     } else {
       this._displayMoney += (targetMoney - this._displayMoney) * Math.min(1, dt * 14);
     }
-    this._moneyTxt.text = formatExactMoney(this._displayMoney);
-    this._moneyTxt.scale.set(1);
-    if (this._moneyTxt.width > 112) this._moneyTxt.scale.set(112 / this._moneyTxt.width);
+    this._moneyTextTimer += dt;
+    if (this._moneyTextTimer >= 0.1 || this._displayMoney === targetMoney) {
+      this._moneyTextTimer = 0;
+      this._setTextFit(this._moneyTxt, formatExactMoney(this._displayMoney), 112);
+    }
 
     // 主升级按钮斜向扫光动画 + 长按连续狂升检测
     if (this._ctaAffordable) {
@@ -1637,33 +1648,46 @@ export class HomeScene implements Scene {
     }
 
     if (GameState.feverActive) {
-      const W = Game.logicWidth;
-      const H = Game.logicHeight;
-      const pulse = 0.14 + Math.sin(this._animTime * 6) * 0.05;
-      this._feverAura.clear().beginFill(0xFFE394, pulse).drawCircle(W / 2, H * 0.44, W * 0.48).endFill();
-    } else if (this._feverAura.geometry.graphicsData.length > 0) {
-      this._feverAura.clear();
+      this._feverAura.visible = true;
+      this._feverAura.alpha = 0.14 + Math.sin(this._animTime * 6) * 0.05;
+    } else if (this._feverAura.visible) {
+      this._feverAura.visible = false;
     }
 
     this._hudTimer += dt;
-    if (this._hudTimer >= 0.2) {
+    if (this._hudTimer >= 0.25) {
       this._hudTimer = 0;
       this._refreshHud();
     }
   }
 
+  private _setTextFit(node: PIXI.Text, next: string, maxW?: number): boolean {
+    if (node.text === next) return false;
+    node.text = next;
+    if (maxW !== undefined) {
+      node.scale.set(1);
+      if (node.width > maxW) node.scale.set(maxW / node.width);
+    }
+    return true;
+  }
+
   private _drawFeverBadge(): void {
     const save = GameState.save;
+    let nextTxt = '';
     if (GameState.feverActive) {
-      this._feverLabel.text = `✦ 全城爆单 · 收益飙升 ${Math.ceil(GameState.feverLeftSec)}s`;
-      this._feverBadge.visible = true;
+      nextTxt = `✦ 全城爆单 · 收益飙升 ${Math.ceil(GameState.feverLeftSec)}s`;
     } else if (save.feverHeat >= 0.06) {
-      this._feverLabel.text = `✦ 爆单热度 ${Math.round(save.feverHeat * 100)}%`;
-      this._feverBadge.visible = true;
-    } else {
+      nextTxt = `✦ 爆单热度 ${Math.round(save.feverHeat * 100)}%`;
+    }
+    if (!nextTxt) {
       this._feverBadge.visible = false;
+      this._lastFeverText = '';
       return;
     }
+    this._feverBadge.visible = true;
+    if (nextTxt === this._lastFeverText) return;
+    this._lastFeverText = nextTxt;
+    this._feverLabel.text = nextTxt;
 
     const pw = this._feverLabel.width + 38;
     this._feverBadgeBg.clear()
@@ -1674,9 +1698,12 @@ export class HomeScene implements Scene {
   }
 
   private _renderCornerCountBadge(container: PIXI.Container, count: number, fill = 0xF0554D): void {
+    const normalized = count > 0 ? Math.min(100, count) : 0;
+    if (this._badgeCounts.get(container) === normalized) return;
+    this._badgeCounts.set(container, normalized);
     for (const c of container.removeChildren()) c.destroy({ children: true });
-    if (count <= 0) return;
-    const str = count > 99 ? '99+' : String(count);
+    if (normalized <= 0) return;
+    const str = normalized > 99 ? '99+' : String(normalized);
     const txt = makeText(str, 14, 0xFFFFFF, true);
     txt.anchor.set(0.5);
     const bw = Math.max(26, txt.width + 13);
@@ -1696,43 +1723,35 @@ export class HomeScene implements Scene {
     const now = Date.now();
 
     const seasonPrefix = save.season > 1 ? `S${save.season}·` : '';
-    this._titleTxt.text = `${save.skillLevel}级  ${seasonPrefix}${queenTitleFor(save.netWorth)}`;
-    this._titleTxt.scale.set(1);
-    if (this._titleTxt.width > 356) this._titleTxt.scale.set(356 / this._titleTxt.width);
+    this._setTextFit(this._titleTxt, `${save.skillLevel}级  ${seasonPrefix}${queenTitleFor(save.netWorth)}`, 356);
 
     const incVal = GameState.incomePerSec;
     const tapVal = GameState.tapValueNow;
-    this._wealthTxt.text = `身价 ¥${formatMoney(save.netWorth)}`;
-    this._wealthTxt.scale.set(1);
-    if (this._wealthTxt.width > 328) this._wealthTxt.scale.set(328 / this._wealthTxt.width);
-
-    this._tapRateTxt.text = `点赚 +¥${formatMoney(tapVal)}/次`;
-    this._tapRateTxt.scale.set(1);
-    if (this._tapRateTxt.width > 184) this._tapRateTxt.scale.set(184 / this._tapRateTxt.width);
-
-    this._secRateTxt.text = `秒赚 +¥${formatMoney(incVal)}/秒`;
-    this._secRateTxt.scale.set(1);
-    if (this._secRateTxt.width > 184) this._secRateTxt.scale.set(184 / this._secRateTxt.width);
+    this._setTextFit(this._wealthTxt, `身价 ¥${formatMoney(save.netWorth)}`, 328);
+    this._setTextFit(this._tapRateTxt, `点赚 +¥${formatMoney(tapVal)}/次`, 184);
+    this._setTextFit(this._secRateTxt, `秒赚 +¥${formatMoney(incVal)}/秒`, 184);
 
     const pendingBattle = pendingBattleChapter(save);
     const goal = nextGoal(save);
     const goalRatio = pendingBattle ? 1 : (goal ? Math.max(0.18, Math.min(1, goal.progress)) : 1);
     const fillW = Math.round(356 * goalRatio);
-    this._wealthBarFill.clear()
-      .beginFill(0xF0745A, 1)
-      .drawRoundedRect(114, 58, fillW, 38, 19)
-      .endFill();
+    if (fillW !== this._lastWealthFillW) {
+      this._lastWealthFillW = fillW;
+      this._wealthBarFill.clear()
+        .beginFill(0xF0745A, 1)
+        .drawRoundedRect(114, 58, fillW, 38, 19)
+        .endFill();
+    }
 
-    this._rosesTxt.text = String(save.roses);
-    // _moneyTxt 由 _update 逐帧精确插值更新（formatExactMoney）
+    this._setTextFit(this._rosesTxt, String(save.roses));
     if (Math.abs(save.money - this._displayMoney) > Math.max(100, save.money * 0.5)) {
       this._displayMoney = save.money;
-      this._moneyTxt.text = formatExactMoney(this._displayMoney);
+      this._setTextFit(this._moneyTxt, formatExactMoney(this._displayMoney), 112);
     }
 
     if (pendingBattle) {
-      this._chapterTxt.text = `第${pendingBattle.id}章 · ${pendingBattle.title}`;
       this._chapterTxt.position.set(-44, -2);
+      this._setTextFit(this._chapterTxt, `第${pendingBattle.id}章 · ${pendingBattle.title}`);
       if (!this._battleBtn) {
         this._battleBtn = new Button({
           width: 92,
@@ -1752,11 +1771,11 @@ export class HomeScene implements Scene {
     } else {
       if (this._battleBtn) this._battleBtn.visible = false;
       this._chapterTxt.position.set(0, -2);
-      this._chapterTxt.text = goal
-        ? `${goal.label} · 目标 ¥${formatMoney(goal.target)}`
-        : '已登顶云城首富 · 点击前往扩城';
-      this._chapterTxt.scale.set(1);
-      if (this._chapterTxt.width > 304) this._chapterTxt.scale.set(304 / this._chapterTxt.width);
+      this._setTextFit(
+        this._chapterTxt,
+        goal ? `${goal.label} · 目标 ¥${formatMoney(goal.target)}` : '已登顶云城首富 · 点击前往扩城',
+        304,
+      );
     }
 
     this._drawFeverBadge();
@@ -1766,8 +1785,8 @@ export class HomeScene implements Scene {
     const cost = skillUpgradeCostN(save.skillLevel, skillCount);
     const affordable = save.money >= cost;
     const countSuffix = skillCount > 1 ? ` +${skillCount}` : '';
-    this._ctaMainTxt.text = `手艺升级${countSuffix}`;
-    this._ctaSubTxt.text = `Lv.${save.skillLevel} · ¥${formatMoney(cost)}`;
+    this._setTextFit(this._ctaMainTxt, `手艺升级${countSuffix}`);
+    this._setTextFit(this._ctaSubTxt, `Lv.${save.skillLevel} · ¥${formatMoney(cost)}`);
     if (this._ctaAffordable !== affordable) {
       this._ctaAffordable = affordable;
       this._drawCtaSkin(affordable);
@@ -1777,21 +1796,24 @@ export class HomeScene implements Scene {
     this._checkinDot.visible = canClaimCheckinToday(save, now);
     const onlineStat = nextOnlineMilestoneStatus(save, now);
     this._onlineDot.visible = onlineStat.claimableCount > 0;
-    this._onlineSubTxt.text = onlineStat.allDone
-      ? '已领完'
-      : onlineStat.claimableCount > 0
-        ? '可领取!'
-        : formatClock(onlineStat.leftSec);
+    this._setTextFit(
+      this._onlineSubTxt,
+      onlineStat.allDone
+        ? '已领完'
+        : onlineStat.claimableCount > 0
+          ? '可领取!'
+          : formatClock(onlineStat.leftSec),
+    );
     this._renderCornerCountBadge(this._dailyBadge, dailyClaimableCount(save, now), 0xFF2E4D);
 
     // 刷新右侧黄金 IAA 5 连柱实时角标与倒计时
-    this._rush10SubTxt.text = `×10急单`;
+    this._setTextFit(this._rush10SubTxt, `×10急单`);
     const wheelLeft = GameState.wheelLeftSec;
-    this._wheelSubTxt.text = wheelLeft > 0 ? `×${GameState.wheelMult} ${formatClock(wheelLeft)}` : '2~10倍';
+    this._setTextFit(this._wheelSubTxt, wheelLeft > 0 ? `×${GameState.wheelMult} ${formatClock(wheelLeft)}` : '2~10倍');
     const multiLeft = GameState.multiTapLeftSec;
-    this._multiTapSubTxt.text = multiLeft > 0 ? `×${GameState.multiTapMult} ${formatClock(multiLeft)}` : '×4暴增';
+    this._setTextFit(this._multiTapSubTxt, multiLeft > 0 ? `×${GameState.multiTapMult} ${formatClock(multiLeft)}` : '×4暴增');
     const autoLeft = GameState.autoTapLeftSec;
-    this._autoTapSubTxt.text = autoLeft > 0 ? `开 ${formatClock(autoLeft)}` : '免费开';
+    this._setTextFit(this._autoTapSubTxt, autoLeft > 0 ? `开 ${formatClock(autoLeft)}` : '免费开');
 
     const phoneNews = unreadChatCount(save) + unlikedMomentCount(save);
     this._renderCornerCountBadge(this._phoneBadge, phoneNews, 0xF0554D);
@@ -1823,15 +1845,19 @@ export class HomeScene implements Scene {
 
     const cleanTitle = q.quest.title.replace(/^亲手/, '');
     this._setQuestIcon(q.done);
-    this._questTitle.text = q.done ? `✦ ${cleanTitle}（可领奖）` : cleanTitle;
-    this._questTitle.style.fill = q.done ? COLORS.roseDeep : COLORS.ink;
-    this._questTitle.scale.set(1);
-    if (this._questTitle.width > 312) this._questTitle.scale.set(312 / this._questTitle.width);
+    const targetFill = q.done ? COLORS.roseDeep : COLORS.ink;
+    if (this._questTitle.style.fill !== targetFill) {
+      this._questTitle.style.fill = targetFill;
+    }
+    this._setTextFit(this._questTitle, q.done ? `✦ ${cleanTitle}（可领奖）` : cleanTitle, 312);
 
     this._questBar.progress = q.done ? 1 : q.current / Math.max(1, q.target);
-    this._questProgTxt.text = q.done
-      ? `点击领取 ¥${formatMoney(q.reward)} · 玫瑰+${q.roses}`
-      : `${formatMoney(q.current)} / ${formatMoney(q.target)}`;
+    this._setTextFit(
+      this._questProgTxt,
+      q.done
+        ? `点击领取 ¥${formatMoney(q.reward)} · 玫瑰+${q.roses}`
+        : `${formatMoney(q.current)} / ${formatMoney(q.target)}`,
+    );
   }
 
   private _setNavDot(key: string, on: boolean): void {

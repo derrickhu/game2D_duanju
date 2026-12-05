@@ -19,18 +19,54 @@ import { makeDisplayText, makeStickerSprite, makeText } from '@/ui/theme';
 export class OnlineRewardModal extends PopupModal {
   private readonly _onClaimed: () => void;
   private _tickAcc = 0;
+  private _lastSec = -1;
+  private _subTxt: PIXI.Text | null = null;
+  private readonly _clockNodes = new Map<number, { txt: PIXI.Text; targetSec: number }>();
+  private readonly _tickFn = (): void => {
+    if (!this.isOpen) return;
+    this._tickAcc += Game.ticker.deltaMS / 1000;
+    if (this._tickAcc < 0.5) return;
+    this._tickAcc = 0;
+    const elapsed = GameState.save.onlineReward.elapsedSec;
+    const curSec = Math.floor(elapsed);
+    if (curSec === this._lastSec) return;
+    this._lastSec = curSec;
+    // 仅在某一档倒计时归零刚可领取时重建整页，平时原位更新倒计时文本避免每秒整页销毁重建
+    for (const entry of this._clockNodes.values()) {
+      if (elapsed >= entry.targetSec) {
+        this.rebuild();
+        return;
+      }
+      const nextStr = formatClock(Math.max(0, entry.targetSec - elapsed));
+      if (!entry.txt.destroyed && entry.txt.text !== nextStr) {
+        entry.txt.text = nextStr;
+      }
+    }
+    if (this._subTxt && !this._subTxt.destroyed) {
+      const mins = Math.floor(elapsed / 60);
+      const secs = Math.floor(elapsed % 60);
+      const nextSub = `今日已累计在线 ${mins} 分 ${String(secs).padStart(2, '0')} 秒 · 挂机即可白嫖大礼`;
+      if (this._subTxt.text !== nextSub) this._subTxt.text = nextSub;
+    }
+  };
 
   constructor(onClaimed: () => void) {
     super(64);
     this._onClaimed = onClaimed;
-    Game.ticker.add(() => {
-      if (!this.isOpen) return;
-      this._tickAcc += Game.ticker.deltaMS / 1000;
-      if (this._tickAcc >= 1) {
-        this._tickAcc = 0;
-        this.rebuild();
-      }
-    });
+  }
+
+  override open(): void {
+    this._tickAcc = 0;
+    this._lastSec = -1;
+    super.open();
+    Game.ticker.remove(this._tickFn);
+    Game.ticker.add(this._tickFn);
+  }
+
+  protected override onClosed(): void {
+    Game.ticker.remove(this._tickFn);
+    this._subTxt = null;
+    this._clockNodes.clear();
   }
 
   protected getFrameSpec(): PopupFrameOptions {
@@ -49,11 +85,14 @@ export class OnlineRewardModal extends PopupModal {
   }
 
   protected buildContent(w: number, _h: number): void {
+    this._subTxt = null;
+    this._clockNodes.clear();
     const cx = w / 2;
     const now = Date.now();
     const save = GameState.save;
     ensureDailyReset(save, now);
     const elapsed = save.onlineReward.elapsedSec;
+    this._lastSec = Math.floor(elapsed);
     const claimedSet = new Set(save.onlineReward.claimed);
 
     const mins = Math.floor(elapsed / 60);
@@ -61,6 +100,7 @@ export class OnlineRewardModal extends PopupModal {
     const sub = makeText(`今日已累计在线 ${mins} 分 ${String(secs).padStart(2, '0')} 秒 · 挂机即可白嫖大礼`, 19, 0xCDE5FF, true);
     sub.anchor.set(0.5);
     sub.position.set(cx, 66);
+    this._subTxt = sub;
     this.body.addChild(sub);
 
     const rowX = 28;
@@ -152,6 +192,7 @@ export class OnlineRewardModal extends PopupModal {
         const clockTxt = makeDisplayText(formatClock(left), 21, 0xFFE57F, 0x09132E, 3.0);
         clockTxt.anchor.set(0.5);
         clockTxt.position.set(rowX + rowW - 77, y + rowH / 2);
+        this._clockNodes.set(m.idx, { txt: clockTxt, targetSec: m.seconds });
         this.body.addChild(clockBg, clockTxt);
       }
     });

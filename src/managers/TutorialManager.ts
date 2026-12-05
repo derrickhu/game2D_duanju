@@ -78,7 +78,7 @@ class TutorialManagerClass {
 
       Game.ticker.add(() => {
         this._pollAcc += Game.ticker.deltaMS / 1000;
-        if (this._pollAcc >= 0.25) {
+        if (this._pollAcc >= 0.5) {
           this._pollAcc = 0;
           this.refresh();
         }

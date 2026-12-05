@@ -1,6 +1,7 @@
 import * as PIXI from 'pixi.js';
 import { ImageResource } from '@pixi/core';
 import { CdnAssetService } from '@/core/CdnAssetService';
+import { Game } from '@/core/Game';
 import { Platform } from '@/core/PlatformService';
 import { ensureSubpackage, subpackageForPath } from '@/utils/bootSubpackages';
 
@@ -165,23 +166,25 @@ export function readyTextureSize(tex: PIXI.Texture, fallback = 256): { w: number
 }
 
 /** 真灰度，不要用 tint 压暗——带颜色的暗调看起来仍像没解锁的彩图。 */
+type FilterKind = 'gray' | 'sil_cool' | 'sil_dark';
 let _gray: PIXI.ColorMatrixFilter | null = null;
 let _silhouetteCool: PIXI.ColorMatrixFilter | null = null;
 let _silhouetteDark: PIXI.ColorMatrixFilter | null = null;
 
-export function applyGray(target: PIXI.DisplayObject): void {
-  if (!_gray) {
-    _gray = new PIXI.ColorMatrixFilter();
-    _gray.desaturate();
-  }
-  target.filters = [_gray];
-}
+const MAX_BAKED_FILTERS = 48;
+const bakedFilterCache = new Map<string, PIXI.RenderTexture>();
+const bakedTextures = new WeakSet<PIXI.Texture>();
 
-/**
- * 纯剪影滤镜（通过 alpha 列 m[3]/m[8]/m[13] 着色，透明底保持 0 透明无方框，人物轮廓完全变为高级灰/暗蓝剪影，零五官剧透）。
- */
-export function applySilhouette(target: PIXI.DisplayObject, tone: 'cool' | 'dark' = 'cool'): void {
-  if (tone === 'dark') {
+function getColorFilter(kind: FilterKind): PIXI.ColorMatrixFilter {
+  if (kind === 'gray') {
+    if (!_gray) {
+      _gray = new PIXI.ColorMatrixFilter();
+      _gray.desaturate();
+      _gray.resolution = 1;
+    }
+    return _gray;
+  }
+  if (kind === 'sil_dark') {
     if (!_silhouetteDark) {
       _silhouetteDark = new PIXI.ColorMatrixFilter();
       _silhouetteDark.matrix = [
@@ -190,9 +193,9 @@ export function applySilhouette(target: PIXI.DisplayObject, tone: 'cool' | 'dark
         0, 0, 0, 0.42, 0,
         0, 0, 0, 1, 0,
       ];
+      _silhouetteDark.resolution = 1;
     }
-    target.filters = [_silhouetteDark];
-    return;
+    return _silhouetteDark;
   }
   if (!_silhouetteCool) {
     _silhouetteCool = new PIXI.ColorMatrixFilter();
@@ -202,8 +205,75 @@ export function applySilhouette(target: PIXI.DisplayObject, tone: 'cool' | 'dark
       0, 0, 0, 0.45, 0,
       0, 0, 0, 1, 0,
     ];
+    _silhouetteCool.resolution = 1;
   }
-  target.filters = [_silhouetteCool];
+  return _silhouetteCool;
+}
+
+/**
+ * 将静态 Sprite 的灰度/剪影离线烘焙成缓存 RenderTexture（同底图复用、上限 48 张）：
+ * 消除运行期每帧 ColorMatrixFilter 的离屏 FBO 切换与清屏开销，显着降低移动端 GPU 发热。
+ */
+function tryBakeSpriteFilter(sprite: PIXI.Sprite, kind: FilterKind): boolean {
+  const srcTex = sprite.texture;
+  if (!isTextureReady(srcTex)) return false;
+  if (bakedTextures.has(srcTex)) {
+    sprite.filters = null;
+    return true;
+  }
+  const renderer = Game.app?.renderer as PIXI.Renderer | undefined;
+  if (!renderer || renderer.type !== PIXI.RENDERER_TYPE.WEBGL || typeof renderer.render !== 'function') {
+    return false;
+  }
+  const key = `${srcTex.baseTexture.uid}:${srcTex.frame.x},${srcTex.frame.y},${srcTex.frame.width},${srcTex.frame.height}:${kind}`;
+  const cached = bakedFilterCache.get(key);
+  if (cached && cached.valid) {
+    sprite.texture = cached;
+    sprite.filters = null;
+    return true;
+  }
+  try {
+    const w = Math.max(1, Math.round(srcTex.width));
+    const h = Math.max(1, Math.round(srcTex.height));
+    const res = Math.min(1, 384 / Math.max(w, h));
+    const rt = PIXI.RenderTexture.create({ width: w, height: h, resolution: res });
+    const tmp = new PIXI.Sprite(srcTex);
+    tmp.filters = [getColorFilter(kind)];
+    renderer.render(tmp, { renderTexture: rt, clear: true });
+    tmp.filters = null;
+    tmp.destroy({ children: false, texture: false, baseTexture: false });
+
+    bakedTextures.add(rt);
+    bakedFilterCache.set(key, rt);
+    if (bakedFilterCache.size > MAX_BAKED_FILTERS) {
+      const oldestKey = bakedFilterCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        const oldRt = bakedFilterCache.get(oldestKey);
+        bakedFilterCache.delete(oldestKey);
+        oldRt?.destroy(true);
+      }
+    }
+    sprite.texture = rt;
+    sprite.filters = null;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+export function applyGray(target: PIXI.DisplayObject): void {
+  if (target instanceof PIXI.Sprite && tryBakeSpriteFilter(target, 'gray')) return;
+  target.filters = [getColorFilter('gray')];
+}
+
+/**
+ * 纯剪影效果（通过 alpha 列着色，透明底保持 0 透明无方框，人物轮廓完全变为高级灰/暗蓝剪影，零五官剧透）。
+ * 若目标 Sprite 贴图已就绪则离线烘焙成缓存纹理，运行时零 Filter FBO 开销。
+ */
+export function applySilhouette(target: PIXI.DisplayObject, tone: 'cool' | 'dark' = 'cool'): void {
+  const kind: FilterKind = tone === 'dark' ? 'sil_dark' : 'sil_cool';
+  if (target instanceof PIXI.Sprite && tryBakeSpriteFilter(target, kind)) return;
+  target.filters = [getColorFilter(kind)];
 }
 
 const figurePaths = new WeakMap<PIXI.Sprite, string>();

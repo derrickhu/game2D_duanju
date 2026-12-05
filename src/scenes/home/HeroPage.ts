@@ -337,12 +337,12 @@ export class HeroPage extends Page {
     this._figure.position.set(targetCx, figBottom);
     this._figure.tint = 0xffffff;
     this._figure.filters = null;
-    if (!met) {
-      applySilhouette(this._figure, dark ? 'dark' : 'cool');
-    }
     this._figure.alpha = 1;
 
     showFigure(this._figure, heroFigurePath(hero.id), 430, figH, () => {
+      if (!met) {
+        applySilhouette(this._figure, dark ? 'dark' : 'cool');
+      }
       const half = this._figure.width / 2;
       let x = targetCx;
       if (x - half < 8) x = 8 + half;
@@ -1130,12 +1130,12 @@ export class HeroPage extends Page {
           const tex = gameTexture(figPath);
           if (!isTextureReady(tex)) return;
           face.texture = tex;
+          applySilhouette(face, 'cool');
           const sc = ((AVATAR - 4) * 2.55) / tex.height;
           face.scale.set(sc);
           face.anchor.set(0.5, 0);
           face.position.set(0, -r + 4);
         };
-        applySilhouette(face, 'cool');
         if (isTextureReady(gameTexture(figPath))) fitSil();
         else whenTextureReady(figPath, fitSil);
 

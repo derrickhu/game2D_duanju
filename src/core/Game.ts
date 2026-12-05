@@ -15,9 +15,13 @@ function ensureUnsafeEvalPatch(): void {
 }
 
 ensureUnsafeEvalPatch();
-// 强制所有 PIXI.Text 以 2.5x 视网膜超采样光栅化，彻底消除 750 逻辑舞台缩放导致的文字发虚毛边
+// 强制 PIXI.Text 以 2x 光栅化：配合 750 逻辑舞台与 dpr<=2 依然锐利，且大幅降低真机 getImageData+texImage2D 带宽
 (PIXI.Text as any).defaultAutoResolution = false;
-(PIXI.Text as any).defaultResolution = 2.5;
+(PIXI.Text as any).defaultResolution = 2;
+
+const IDLE_FPS = 30;
+const ACTIVE_FPS = 50;
+const DEFAULT_BOOST_MS = 1800;
 
 class GameClass {
   app!: PIXI.Application;
@@ -38,6 +42,8 @@ class GameClass {
   safeBottom = 0;
 
   private _initialized = false;
+  private _paused = false;
+  private _boostUntil = 0;
   private _canvas: any = null;
   private _viewportListeners = new Set<() => void>();
   readonly _uid = Math.random().toString(36).slice(2, 8);
@@ -50,27 +56,29 @@ class GameClass {
   init(canvas: any): void {
     if (this._initialized) return;
     ensureUnsafeEvalPatch();
-// 强制所有 PIXI.Text 以 2.5x 视网膜超采样光栅化，彻底消除 750 逻辑舞台缩放导致的文字发虚毛边
-(PIXI.Text as any).defaultAutoResolution = false;
-(PIXI.Text as any).defaultResolution = 2.5;
+    (PIXI.Text as any).defaultAutoResolution = false;
+    (PIXI.Text as any).defaultResolution = 2;
 
     this._readViewport();
     this._canvas = canvas;
 
-    const realWidth = this.screenWidth * this.dpr;
-    const realHeight = this.screenHeight * this.dpr;
+    const realWidth = Math.round(this.screenWidth * this.dpr);
+    const realHeight = Math.round(this.screenHeight * this.dpr);
     canvas.width = realWidth;
     canvas.height = realHeight;
 
+    // 移动端 2x 高分屏关闭 WebGL 4x MSAA 与 preserveDrawingBuffer，大幅降低 GPU 填充率与发热
+    const useAntialias = this.dpr < 1.75;
     const baseOpts = {
       view: canvas,
       width: realWidth,
       height: realHeight,
       backgroundColor: 0xFFF4EE,
-      backgroundAlpha: 0,
+      backgroundAlpha: 1,
       resolution: 1,
-      antialias: true,
-      preserveDrawingBuffer: true,
+      antialias: useAntialias,
+      preserveDrawingBuffer: false,
+      powerPreference: 'default',
       preferWebGLVersion: 1,
     };
 
@@ -102,10 +110,11 @@ class GameClass {
             width: realWidth,
             height: realHeight,
             backgroundColor: 0xFFF4EE,
-      backgroundAlpha: 0,
+            backgroundAlpha: 1,
             resolution: 1,
-            antialias: true,
-            preserveDrawingBuffer: true,
+            antialias: useAntialias,
+            preserveDrawingBuffer: false,
+            powerPreference: 'default',
             preferWebGLVersion: 1,
           } as any);
         } catch (e2) {
@@ -119,7 +128,7 @@ class GameClass {
             width: realWidth,
             height: realHeight,
             backgroundColor: 0xFFF4EE,
-      backgroundAlpha: 0,
+            backgroundAlpha: 1,
             resolution: 1,
             preferWebGLVersion: 1,
             forceCanvas: true,
@@ -145,7 +154,13 @@ class GameClass {
     this.stage.scale.set(this.scale, this.scale);
     this.stage.position.set(this.contentOffsetX * this.dpr, this.contentOffsetY * this.dpr);
 
+    this.ticker.maxFPS = IDLE_FPS;
+    this.boostFps(2200);
     this.ticker.add(() => {
+      if (this._boostUntil > 0 && Date.now() > this._boostUntil) {
+        this._boostUntil = 0;
+        this.ticker.maxFPS = IDLE_FPS;
+      }
       TweenManager.update(this.ticker.deltaMS / 1000);
     });
 
@@ -170,7 +185,31 @@ class GameClass {
 
     this._initialized = true;
     this._bindResize();
-    console.log(`[Game] 初始化完成 viewport=${this.screenWidth}x${this.screenHeight} scale=${this.scale.toFixed(2)} safeTop=${this.safeTop}`);
+    this._bindPowerControls(canvas);
+    console.log(`[Game] 初始化完成 viewport=${this.screenWidth}x${this.screenHeight} dpr=${this.dpr} aa=${useAntialias} scale=${this.scale.toFixed(2)} safeTop=${this.safeTop}`);
+  }
+
+  /** 交互/动效期间短时提频至 50fps，静止后自动回落 30fps 控温降耗 */
+  boostFps(durationMs = DEFAULT_BOOST_MS): void {
+    const until = Date.now() + Math.max(200, durationMs);
+    if (until > this._boostUntil) this._boostUntil = until;
+    if (this.ticker && this.ticker.maxFPS !== ACTIVE_FPS) {
+      this.ticker.maxFPS = ACTIVE_FPS;
+    }
+  }
+
+  /** 切后台时彻底停表，杜绝熄屏/切出微信后继续空转烧机 */
+  pause(): void {
+    if (this._paused) return;
+    this._paused = true;
+    try { this.ticker?.stop(); } catch (_) {}
+  }
+
+  resume(): void {
+    if (!this._paused) return;
+    this._paused = false;
+    try { this.ticker?.start(); } catch (_) {}
+    this.boostFps(1400);
   }
 
   onViewportChange(listener: () => void): () => void {
@@ -195,11 +234,12 @@ class GameClass {
     try { capsule = api?.getMenuButtonBoundingClientRect?.() ?? null; } catch (_) {}
 
     const browserDpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
-      ? Math.min(3, Math.max(2, window.devicePixelRatio))
+      ? Math.min(2, Math.max(2, window.devicePixelRatio))
       : 2;
     this.screenWidth = finite(sysInfo?.screenWidth, this.screenWidth);
     this.screenHeight = finite(sysInfo?.screenHeight, this.screenHeight);
-    this.dpr = finite(sysInfo?.pixelRatio, browserDpr);
+    // 移动端像素比封顶 2x（3x 旗舰机画布像素直降 55%，观感无损但 GPU 功耗骤降）
+    this.dpr = Math.min(2, Math.max(1, finite(sysInfo?.pixelRatio, browserDpr)));
     this.contentScale = this.screenWidth / this.designWidth;
     if (!Number.isFinite(this.contentScale) || this.contentScale <= 0) {
       this.contentScale = 1;
@@ -244,6 +284,28 @@ class GameClass {
     };
     if (typeof api?.onWindowResize === 'function') {
       api.onWindowResize(() => onResize());
+    }
+  }
+
+  private _bindPowerControls(canvas: any): void {
+    const api: any = (globalThis as any).tt ?? (globalThis as any).wx ?? null;
+    if (api) {
+      try { api.onTouchStart?.(() => this.boostFps()); } catch (_) {}
+      try { api.onTouchMove?.(() => this.boostFps(1200)); } catch (_) {}
+      return;
+    }
+    if (canvas && typeof canvas.addEventListener === 'function') {
+      canvas.addEventListener('pointerdown', () => this.boostFps(), { passive: true });
+      canvas.addEventListener('pointermove', (e: PointerEvent) => {
+        if (e.buttons > 0) this.boostFps(1200);
+      }, { passive: true });
+      canvas.addEventListener('wheel', () => this.boostFps(1400), { passive: true });
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) this.pause();
+        else this.resume();
+      });
     }
   }
 }

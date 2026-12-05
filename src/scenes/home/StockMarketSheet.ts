@@ -411,12 +411,12 @@ export class StockMarketSheet extends Page {
         const tex = gameTexture(fPath);
         if (!isTextureReady(tex)) return;
         avSp.texture = tex;
+        applySilhouette(avSp, 'dark');
         const sc = (ph * 2.55) / tex.height;
         avSp.scale.set(sc);
         avSp.anchor.set(0.5, 0);
         avSp.position.set(px + pw / 2, py + 4);
       };
-      applySilhouette(avSp, 'dark');
       if (isTextureReady(gameTexture(fPath))) fitSil();
       else whenTextureReady(fPath, fitSil);
 

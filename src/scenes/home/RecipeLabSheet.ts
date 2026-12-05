@@ -180,9 +180,15 @@ export class RecipeLabSheet extends Page {
     Game.ticker.remove(this._tickFn);
   }
 
+  private _lastInspBuyCost = -1;
+
   protected override onMoneyChanged(): void {
+    // 仅在灵感采购单价真的变化时才重建，杜绝被动秒赚每秒触发整页销毁重建
     if (this._tab === 'craft' && (GameState.save.inspiration ?? 0) <= 0) {
-      this.rebuild();
+      const buyCost = inspirationBuyCost(baseIncomePerSec(GameState.save));
+      if (buyCost !== this._lastInspBuyCost) {
+        this.rebuild();
+      }
     }
   }
 
@@ -356,6 +362,7 @@ export class RecipeLabSheet extends Page {
     const knownLv = save.discoveredRecipes[comboKey] ?? 0;
     const insp = save.inspiration ?? 0;
     const buyCost = inspirationBuyCost(baseIncomePerSec(save));
+    this._lastInspBuyCost = buyCost;
 
     let skin: 'amber' | 'gold' | 'disabled' = 'amber';
     let label = '✦ 开炉研发新品 · 1 灵感';

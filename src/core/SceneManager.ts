@@ -20,6 +20,11 @@ class SceneManagerClass {
     Game.onViewportChange(() => {
       this._currentScene?.relayout?.();
     });
+    OverlayManager.onOpaqueFullscreenChange((occluded) => {
+      if (this._currentScene) {
+        this._currentScene.container.visible = !occluded;
+      }
+    });
   }
 
   register(scene: Scene): void {
@@ -49,6 +54,7 @@ class SceneManagerClass {
     TweenManager.cancelTarget(nextScene.container);
 
     this._currentScene = nextScene;
+    nextScene.container.visible = true;
     Game.stage.addChild(nextScene.container);
     nextScene.onEnter?.();
     OverlayManager.bringToFront();

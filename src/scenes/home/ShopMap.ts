@@ -240,20 +240,31 @@ export class ShopMap extends PIXI.Container {
 
     Game.ticker.remove(this._tickFn);
     Game.ticker.add(this._tickFn);
+    Game.boostFps(800);
 
     TweenManager.cancelTarget(this);
     this.alpha = 0;
-    TweenManager.to({ target: this, props: { alpha: 1 }, duration: 0.2, ease: Ease.easeOutQuad });
+    TweenManager.to({
+      target: this,
+      props: { alpha: 1 },
+      duration: 0.2,
+      ease: Ease.easeOutQuad,
+      onComplete: () => {
+        if (this._isOpen && this.visible) OverlayManager.setFullscreenOpaque(this, true);
+      },
+    });
   }
 
   close(silent = false): void {
     if (!this._isOpen) return;
     this._isOpen = false;
+    OverlayManager.setFullscreenOpaque(this, false);
     Game.ticker.remove(this._tickFn);
     if (silent) {
       this.visible = false;
       return;
     }
+    Game.boostFps(600);
     AudioManager.play('ui_close');
     TweenManager.to({
       target: this,
@@ -535,11 +546,17 @@ export class ShopMap extends PIXI.Container {
 
   private _refreshCurrencies(): void {
     const save = GameState.save;
-    this._roseTxt.text = String(save.roses);
-    this._cashTxt.text = formatMoney(save.money);
-    this._roseTxt.scale.set(1);
-    this._cashTxt.scale.set(1);
-    if (this._cashTxt.width > 74) this._cashTxt.scale.set(74 / this._cashTxt.width);
+    const roseStr = String(save.roses);
+    if (this._roseTxt.text !== roseStr) {
+      this._roseTxt.text = roseStr;
+      this._roseTxt.scale.set(1);
+    }
+    const cashStr = formatMoney(save.money);
+    if (this._cashTxt.text !== cashStr) {
+      this._cashTxt.text = cashStr;
+      this._cashTxt.scale.set(1);
+      if (this._cashTxt.width > 74) this._cashTxt.scale.set(74 / this._cashTxt.width);
+    }
   }
 
   /** 顶部副操控条：轻奢彩绘 2D 切页标签（商业版图 / 店铺列表）+ v16 商圈竞标胶囊 + 批量切换 */
@@ -685,7 +702,6 @@ export class ShopMap extends PIXI.Container {
       sp.anchor.set(0.5, 1);
       sp.y = 14;
       if (!unlocked) {
-        applyGray(sp);
         sp.alpha = 0.62;
       }
       bldgWrap.addChild(sp);
@@ -746,6 +762,7 @@ export class ShopMap extends PIXI.Container {
         const tex = gameTexture(bPath);
         if (!isTextureReady(tex)) return;
         sp.texture = tex;
+        if (!unlocked) applyGray(sp);
         const sc = spot.size / Math.max(1, tex.width);
         sp.scale.set(sc);
         const realH = tex.height * sc;
@@ -1241,7 +1258,6 @@ export class ShopMap extends PIXI.Container {
     const photo = new PIXI.Sprite();
     photo.mask = photoMask;
     if (!unlocked) {
-      applyGray(photo);
       photo.alpha = 0.56;
     }
 
@@ -1251,6 +1267,7 @@ export class ShopMap extends PIXI.Container {
       const tex = gameTexture(bannerPath);
       if (!isTextureReady(tex)) return;
       photo.texture = tex;
+      if (!unlocked) applyGray(photo);
       const fit = fitCover(tex.width, tex.height, pw, ph);
       applyFit(photo, { ...fit, x: px + fit.x, y: py + fit.y });
     };

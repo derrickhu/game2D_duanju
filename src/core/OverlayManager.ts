@@ -6,9 +6,30 @@ import { TweenManager } from './TweenManager';
 class OverlayManagerClass {
   private _container: PIXI.Container | null = null;
   private _afterBringToFront: (() => void) | null = null;
+  private readonly _opaquePanels = new Set<PIXI.DisplayObject>();
+  private _onOpaqueChange: ((occluded: boolean) => void) | null = null;
 
   constructor() {
     Game.onViewportChange(() => this.relayoutVisiblePanels());
+  }
+
+  get hasOpaqueFullscreen(): boolean {
+    return this._opaquePanels.size > 0;
+  }
+
+  onOpaqueFullscreenChange(fn: ((occluded: boolean) => void) | null): void {
+    this._onOpaqueChange = fn;
+  }
+
+  /** 全屏不透明二级页完全就位后标记遮挡，自动暂停并隐藏底层 HomeScene，杜绝双倍过绘 */
+  setFullscreenOpaque(panel: PIXI.DisplayObject, opaque: boolean): void {
+    const prev = this._opaquePanels.size > 0;
+    if (opaque) this._opaquePanels.add(panel);
+    else this._opaquePanels.delete(panel);
+    const next = this._opaquePanels.size > 0;
+    if (prev !== next) {
+      this._onOpaqueChange?.(next);
+    }
   }
 
   private _ensureAttached(): void {
@@ -59,7 +80,12 @@ class OverlayManagerClass {
   }
 
   closeAllPanels(): void {
-    if (!this._container) return;
+    const hadOpaque = this._opaquePanels.size > 0;
+    this._opaquePanels.clear();
+    if (!this._container) {
+      if (hadOpaque) this._onOpaqueChange?.(false);
+      return;
+    }
     for (const child of this._container.children) {
       if (!child.visible) continue;
       TweenManager.cancelTarget(child);
@@ -78,6 +104,7 @@ class OverlayManagerClass {
         panel._isOpen = false;
       }
     }
+    if (hadOpaque) this._onOpaqueChange?.(false);
   }
 
   relayoutVisiblePanels(): void {

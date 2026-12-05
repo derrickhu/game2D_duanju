@@ -37,6 +37,15 @@ const PICKUP_VOL = 0.46;
 const REWARD_SFX = new Set<SfxId>(['level_up', 'chapter_unlock', 'meet_hero', 'bond_up']);
 const REWARD_VOL = 1;
 const TAG = '[Audio]';
+/** 高频短音效最小播放间隔（ms），避免连点/自动营业瞬间创建大量原生音频解码器 */
+const SFX_THROTTLE_MS: Partial<Record<SfxId, number>> = {
+  coin_tap: 75,
+  upgrade: 75,
+  coin_gain: 65,
+  coin_spend: 65,
+  ui_click: 45,
+};
+const MAX_CONCURRENT_WX_SFX = 4;
 
 function errText(err: unknown): string {
   try {
@@ -89,6 +98,9 @@ class AudioManagerClass {
   private bgmRequestSeq = 0;
   private bgmHttpsTried = false;
   private readonly webSfxPool = new Map<string, HTMLAudioElement>();
+  private readonly lastSfxAt = new Map<SfxId, number>();
+  private activeWxSfxCount = 0;
+  private bgmPlaying = false;
   private revealToken = 0;
   private revealWx: WxInnerAudioContext | null = null;
 
@@ -146,7 +158,14 @@ class AudioManagerClass {
   }
 
   play(id: SfxId, volume = PICKUP_SFX.has(id) ? PICKUP_VOL : REWARD_SFX.has(id) ? REWARD_VOL : SFX_VOL): void {
-    if (!this.soundEnabled) return;
+    if (!this.soundEnabled || this.hidden) return;
+    const minGap = SFX_THROTTLE_MS[id];
+    if (minGap) {
+      const now = Date.now();
+      const prev = this.lastSfxAt.get(id) ?? 0;
+      if (now - prev < minGap) return;
+      this.lastSfxAt.set(id, now);
+    }
     this.init();
     const logical = this.sfxPath(id);
     const token = this.revealToken;
@@ -190,15 +209,28 @@ class AudioManagerClass {
   }
 
   playBackgroundMusic(): void {
-    if (!this.musicEnabled || this.hidden || !this.bgmSrc) return;
+    if (!this.musicEnabled || this.hidden || !this.bgmSrc || this.bgmPlaying) return;
     this.init();
     try {
-      this.wxBgm?.play();
-      void this.webBgm?.play?.();
-    } catch (_) {}
+      if (this.wxBgm) {
+        this.wxBgm.play();
+        if (typeof this.wxBgm.onPlay !== 'function') this.bgmPlaying = true;
+      }
+      if (this.webBgm) {
+        const p = this.webBgm.play?.();
+        if (p && typeof p.then === 'function') {
+          void p.then(() => { this.bgmPlaying = true; }).catch(() => { this.bgmPlaying = false; });
+        } else {
+          this.bgmPlaying = true;
+        }
+      }
+    } catch (_) {
+      this.bgmPlaying = false;
+    }
   }
 
   pauseBackgroundMusic(): void {
+    this.bgmPlaying = false;
     try {
       this.wxBgm?.pause();
       this.webBgm?.pause?.();
@@ -214,6 +246,9 @@ class AudioManagerClass {
   }
 
   private playResolvedSfx(name: string, src: string, volume: number, logical?: string): void {
+    if (Platform.isMinigame && name !== 'item_reveal' && this.activeWxSfxCount >= MAX_CONCURRENT_WX_SFX) {
+      return;
+    }
     const wxCtx = Platform.createInnerAudioContext() as WxInnerAudioContext | null;
     if (wxCtx) {
       if (name === 'item_reveal') {
@@ -236,12 +271,19 @@ class AudioManagerClass {
     let done = false;
     let started = false;
     let usedHttps = false;
+    this.activeWxSfxCount += 1;
     const https = logical && CdnAssetService.isCdnPath(logical) ? CdnAssetService.publicUrl(logical) : '';
     const cleanup = () => {
       if (done) return;
       done = true;
+      this.activeWxSfxCount = Math.max(0, this.activeWxSfxCount - 1);
       if (this.revealWx === audio) this.revealWx = null;
       try { audio.destroy?.(); } catch (_) {}
+    };
+    const safetyTimer = setTimeout(cleanup, 6000);
+    const finishCleanup = () => {
+      clearTimeout(safetyTimer);
+      cleanup();
     };
     const tryPlay = () => {
       if (done || started) return;
@@ -250,7 +292,7 @@ class AudioManagerClass {
         audio.play();
       } catch (error) {
         console.warn(TAG, `音效 "${name}" play() ${errText(error)}`);
-        cleanup();
+        finishCleanup();
       }
     };
 
@@ -265,7 +307,7 @@ class AudioManagerClass {
           audio.src = https;
           setTimeout(() => tryPlay(), typeof audio.onCanplay === 'function' ? 300 : 0);
         } catch (_) {
-          cleanup();
+          finishCleanup();
         }
         return;
       }
@@ -273,9 +315,9 @@ class AudioManagerClass {
         ? String((error as { errMsg?: string }).errMsg)
         : String(error);
       console.warn(TAG, `音效 "${name}" 播放失败`, msg);
-      cleanup();
+      finishCleanup();
     });
-    audio.onEnded?.(() => cleanup());
+    audio.onEnded?.(() => finishCleanup());
     if (typeof audio.onCanplay === 'function') {
       audio.onCanplay(() => tryPlay());
     }
@@ -302,7 +344,11 @@ class AudioManagerClass {
     this.firstGestureBound = true;
     const api = Platform.api;
     if (api?.onTouchStart) {
-      api.onTouchStart(() => this.playBackgroundMusic());
+      const onFirstTouch = (): void => {
+        this.playBackgroundMusic();
+        try { api.offTouchStart?.(onFirstTouch); } catch (_) {}
+      };
+      api.onTouchStart(onFirstTouch);
       return;
     }
     const root = globalThis as any;
@@ -312,6 +358,7 @@ class AudioManagerClass {
 
   private switchBackgroundMusic(src: string): void {
     this.bgmSrc = src;
+    this.bgmPlaying = false;
     if (!this.initialized) this.init();
     try {
       if (!this.wxBgm) {
@@ -322,6 +369,7 @@ class AudioManagerClass {
           ctx.autoplay = false;
           ctx.obeyMuteSwitch = false;
           ctx.onError?.((error) => {
+            this.bgmPlaying = false;
             const https = this.bgmLogical && CdnAssetService.isCdnPath(this.bgmLogical)
               ? CdnAssetService.publicUrl(this.bgmLogical)
               : '';
@@ -335,6 +383,7 @@ class AudioManagerClass {
             }
             console.warn(TAG, `BGM failed ${this.bgmSrc || src} ${errText(error)}`);
           });
+          ctx.onPlay?.(() => { this.bgmPlaying = true; });
           if (typeof ctx.onCanplay === 'function') {
             ctx.onCanplay(() => this.playBackgroundMusic());
           }

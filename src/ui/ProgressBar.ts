@@ -7,6 +7,7 @@ import { COLORS } from './theme';
 export class ProgressBar extends PIXI.Container {
   private readonly _bg = new PIXI.Graphics();
   private readonly _fill = new PIXI.Graphics();
+  private _lastDrawW = -1;
 
   constructor(
     private readonly _w: number,
@@ -25,9 +26,12 @@ export class ProgressBar extends PIXI.Container {
 
   set progress(p: number) {
     const v = Math.max(0, Math.min(1, p));
+    const drawW = v <= 0 ? 0 : Math.round(Math.max(this._h, this._w * v));
+    if (drawW === this._lastDrawW) return;
+    this._lastDrawW = drawW;
     this._fill.clear();
-    if (v <= 0) return;
-    const w = Math.max(this._h, this._w * v);
+    if (drawW <= 0) return;
+    const w = drawW;
     const fillHex = this._color === COLORS.rose ? 0xF0826C : this._color === COLORS.gold ? 0xF5D26B : 0x74D46E;
     const rimHex = this._color === COLORS.rose ? 0xD46350 : this._color === COLORS.gold ? 0xD6AC47 : 0x56B25B;
     this._fill.lineStyle(1, rimHex, 0.9)

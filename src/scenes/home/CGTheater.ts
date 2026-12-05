@@ -77,8 +77,17 @@ class CGTheaterClass extends PIXI.Container {
     this._renderBeat();
 
     this.alpha = 0;
+    Game.boostFps(800);
     TweenManager.cancelTarget(this);
-    TweenManager.to({ target: this, props: { alpha: 1 }, duration: 0.28, ease: Ease.easeOutQuad });
+    TweenManager.to({
+      target: this,
+      props: { alpha: 1 },
+      duration: 0.28,
+      ease: Ease.easeOutQuad,
+      onComplete: () => {
+        if (this._resolve && this.visible) OverlayManager.setFullscreenOpaque(this, true);
+      },
+    });
     Game.ticker.add(this._tickFn);
 
     return new Promise((resolve) => {
@@ -362,6 +371,8 @@ class CGTheaterClass extends PIXI.Container {
     const resolve = this._resolve;
     if (!resolve) return;
     this._resolve = null;
+    OverlayManager.setFullscreenOpaque(this, false);
+    Game.boostFps(600);
     Game.ticker.remove(this._tickFn);
     AudioManager.playBgm('home');
     TweenManager.to({

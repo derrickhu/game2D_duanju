@@ -73,7 +73,7 @@ class VideoServiceClass {
         AudioManager.playBackgroundMusic();
         try { player?.destroy(); } catch (_) {}
         layer.destroy({ children: true });
-        if (scene) scene.visible = true;
+        if (scene && !OverlayManager.hasOpaqueFullscreen) scene.visible = true;
         for (const p of hiddenPanels) if (!p.destroyed) p.visible = true;
         if (result === 'error') ToastManager.show('视频没播出来，再点一次试试');
         resolve(result);
