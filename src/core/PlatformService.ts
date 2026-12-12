@@ -344,6 +344,44 @@ class PlatformServiceClass {
     } catch (_) {}
   }
 
+  /**
+   * 跨小游戏直跳（必须在用户点击事件的同步调用栈内调用，严禁前置 await）。
+   * 仅微信小游戏生效；目标 AppID / path 全部由 GameOS 远端热下发，未来换推无需发包。
+   */
+  navigateToMiniProgram(opts: {
+    appId: string;
+    path?: string;
+    envVersion?: 'release' | 'trial' | 'develop';
+    onSuccess?: () => void;
+    onFail?: (errMsg: string) => void;
+  }): void {
+    const appId = String(opts.appId || '').trim();
+    if (!appId) {
+      opts.onFail?.('empty_appid');
+      return;
+    }
+    const api = this._api;
+    if (this.isWechat && api && typeof api.navigateToMiniProgram === 'function') {
+      try {
+        api.navigateToMiniProgram({
+          appId,
+          path: opts.path || '',
+          envVersion: opts.envVersion || 'release',
+          success: () => opts.onSuccess?.(),
+          fail: (err: any) => {
+            const msg = String(err?.errMsg || err?.message || 'fail');
+            opts.onFail?.(msg);
+          },
+        });
+        return;
+      } catch (e: any) {
+        opts.onFail?.(String(e?.message || e || 'exception'));
+        return;
+      }
+    }
+    opts.onFail?.('unsupported_env');
+  }
+
   showToast(title: string, icon: 'success' | 'none' | 'error' = 'none'): void {
     try { this._api?.hideToast?.(); } catch (_) {}
     try {

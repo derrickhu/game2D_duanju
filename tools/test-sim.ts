@@ -55,6 +55,12 @@ import {
   bondBlockReason, crossedThresholds, currentChapter, effectiveBond,
   isVideoAdPending, isVideoUnlocked, nextGoal, unreadChatCount,
 } from '../src/sim/unlocks.ts';
+import {
+  buildMatrixJumpPath,
+  matrixProgressStage,
+  parseMatrixRules,
+  selectActiveMatrixRule,
+} from '../src/sim/matrixRules.ts';
 
 const NOW = 1_800_000_000_000;
 let passed = 0;
@@ -553,6 +559,38 @@ test('P0 留存系统：7天签到、在线领奖、每日活跃宝箱与舞台�
   assert.equal(migrated.wheelLevel, 1);
   assert.equal(migrated.stageDanceOn, true);
   assert.equal(migrated.checkin.daysClaimed, 0);
+});
+
+test('M3.1 矩阵跨游互推规则解析、权重筛选、进度门槛与跳转 query', () => {
+  const rules = parseMatrixRules({
+    rules: [
+      { rule_id: 1, target_game_key: 'duanju', target_app_id: 'wx_self', weight: 999, min_cleared_stage: 0 },
+      { rule_id: 2, target_game_key: 'jiancai', target_app_id: 'wx_disabled', weight: 500, enabled: false },
+      { rule_id: 3, target_game_key: 'xiaochu2', target_app_id: 'wx_xc', weight: 120, min_cleared_stage: 0, badge_text: '解压三消', gift_code: 'VIP888' },
+      { rule_id: 4, target_game_key: 'jiancai', target_app_id: 'wx_jc', weight: 200, min_cleared_stage: 2, utm_query: 'utm_source=matrix&from=duanju' },
+    ],
+  }, 'duanju');
+
+  assert.equal(rules.length, 2);
+  assert.equal(rules[0].target_game_key, 'jiancai');
+  assert.equal(rules[1].target_game_key, 'xiaochu2');
+
+  const s = createSave(NOW);
+  assert.equal(matrixProgressStage(s), 0);
+  const pickedCh0 = selectActiveMatrixRule(rules, matrixProgressStage(s));
+  assert.equal(pickedCh0?.target_game_key, 'xiaochu2');
+  assert.equal(buildMatrixJumpPath(pickedCh0!, 'duanju'), '?utm_source=studio_matrix&utm_medium=lobby_float&from_game=duanju');
+
+  s.netWorth = 1e5; // 第 2 章
+  assert.equal(matrixProgressStage(s), 2);
+  const pickedCh2 = selectActiveMatrixRule(rules, matrixProgressStage(s));
+  assert.equal(pickedCh2?.target_game_key, 'jiancai');
+  assert.equal(buildMatrixJumpPath(pickedCh2!, 'duanju'), '?utm_source=matrix&from=duanju');
+
+  // 赛季转生后进度不回退
+  s.season = 2;
+  s.netWorth = 0;
+  assert.equal(matrixProgressStage(s), 8);
 });
 
 console.log(`\n${passed} passed`);

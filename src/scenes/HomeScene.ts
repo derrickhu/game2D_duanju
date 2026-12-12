@@ -27,12 +27,17 @@ import { Ease, TweenManager } from '@/core/TweenManager';
 import { GameState } from '@/managers/GameState';
 import { TUTORIAL_DONE } from '@/managers/SaveManager';
 import { TutorialManager } from '@/managers/TutorialManager';
+import {
+  MatrixCrossPromoService,
+  type MatrixCrossPromoRule,
+} from '@/services/MatrixCrossPromoService';
 import { playChapterFlow, playStory, playStorySequence } from '@/services/StoryService';
 import { computeOffline } from '@/sim/actions';
 import { resolveSkillBuyCount, skillUpgradeCostN } from '@/sim/economy';
 import { getMissionOrFallback, hasCompletedDispatch, recommendDispatchTeam } from '@/sim/dispatchSim';
 import { FEATURE_UNLOCK_META, getSideRailUnlockPhase, isFeatureUnlocked, type FeatureId } from '@/sim/featureUnlocks';
 import { formatClock, formatExactMoney, formatMoney } from '@/sim/format';
+import { matrixProgressStage } from '@/sim/matrixRules';
 import { resolveRecipe } from '@/sim/recipeSim';
 import { canClaimCheckinToday, dailyClaimableCount, nextOnlineMilestoneStatus } from '@/sim/retentionSim';
 import type { BuyMode } from '@/sim/save';
@@ -40,6 +45,7 @@ import { hasProfitablePosition } from '@/sim/stockSim';
 import { currentChapter, nextGoal, pendingBattleChapter, unlikedMomentCount, unreadChatCount } from '@/sim/unlocks';
 import { Button } from '@/ui/Button';
 import { isDialogOpen, showDialog } from '@/ui/Dialog';
+import { drawDiamondStar, drawEditorialIcon } from '@/ui/EditorialIcons';
 import { JEWEL } from '@/ui/PopupModal';
 import { ProgressBar } from '@/ui/ProgressBar';
 import {
@@ -55,6 +61,7 @@ import { gameTexture, isTextureReady } from '@/utils/assets';
 import { BoosterModal } from './home/BoosterModal';
 import { BusinessBattleModal } from './home/BusinessBattleModal';
 import { CheckinModal } from './home/CheckinModal';
+import { CrossPromoModal } from './home/CrossPromoModal';
 import { DailyTaskModal } from './home/DailyTaskModal';
 import { DecisionModal } from './home/DecisionModal';
 import { DispatchSheet } from './home/DispatchSheet';
@@ -157,12 +164,18 @@ export class HomeScene implements Scene {
   private readonly _onlineSubTxt = makeDisplayText('05:00', 14, 0xFFE57F, 0x0E1B3A, 2.8);
   private readonly _dailyBadge = new PIXI.Container();
 
-  // 右侧黄金 IAA 变现 4 连柱（财神×10 / 收益转盘 / 连点器 / 自动营业）
+  // 右侧黄金 IAA 变现 4 连柱（财神×10 / 收益转盘 / 连点器 / 自动营业）+ 远端互推矩阵入口（按规则动态显隐）
   private readonly _rightIaaRail = new PIXI.Container();
   private _rush10Btn: PIXI.Container | null = null;
   private _wheelBtn: PIXI.Container | null = null;
   private _multiTapBtn: PIXI.Container | null = null;
   private _autoTapBtn: PIXI.Container | null = null;
+  private _crossPromoBtn: PIXI.Container | null = null;
+  private readonly _crossPromoTitleTxt = makeDisplayText('同厂新作', 18, 0xFFFFFF, 0x3D1F0D, 4.2);
+  private readonly _crossPromoSubTxt = makeDisplayText('免下载', 14, 0xFFE57F, 0x4A1022, 2.8);
+  private readonly _crossPromoBadgeTxt = makeText('荐', 13, 0x4A1022, true);
+  private _activeMatrixRule: MatrixCrossPromoRule | null = null;
+  private _entered = false;
   private readonly _rush10SubTxt = makeDisplayText('十倍领', 14, 0xFFF275, 0x5A0A0A, 2.8);
   private readonly _wheelSubTxt = makeDisplayText('2~10倍', 14, 0xFFE57F, 0x2A0954, 2.8);
   private readonly _multiTapSubTxt = makeDisplayText('×4暴增', 14, 0xE6C2FF, 0x2A0954, 2.8);
@@ -273,6 +286,7 @@ export class HomeScene implements Scene {
   private readonly _palaceModal = new QueenPalaceModal(() => {
     this._refreshHud();
   });
+  private readonly _crossPromoModal = new CrossPromoModal();
 
   private _orders: OrderBubble[] = [];
   private _orderTimer = 1.1;
@@ -354,13 +368,20 @@ export class HomeScene implements Scene {
       || this._onlineModal.isOpen
       || this._dailyModal.isOpen
       || this._palaceModal.isOpen
+      || this._crossPromoModal.isOpen
       || OfflineModal.isOpen;
   }
 
   onEnter(): void {
+    this._entered = true;
     this._displayMoney = GameState.save.money;
     this._applyOutfit();
     this._refreshHud();
+    MatrixCrossPromoService.refresh(() => {
+      if (this._entered && this.container.parent) {
+        this._syncFeatureVisibility();
+      }
+    });
     if (!this._tickerBound) {
       this._tickerBound = true;
       TutorialManager.init({
@@ -474,6 +495,17 @@ export class HomeScene implements Scene {
       });
     }
     void this._enterFlow();
+  }
+
+  onExit(): void {
+    this._entered = false;
+    this._activeMatrixRule = null;
+    this._crossPromoModal.close(true);
+    if (this._crossPromoBtn) {
+      TweenManager.cancelTarget(this._crossPromoBtn.scale);
+      this._crossPromoBtn.scale.set(1);
+      this._crossPromoBtn.visible = false;
+    }
   }
 
   private _pulseWalletSlot(): void {
@@ -733,11 +765,13 @@ export class HomeScene implements Scene {
       ICONS.p0AutoTap, '自动营业', () => this._boosterModal.openMode('autotap'),
       { subPill: this._autoTapSubTxt, ringColor: JEWEL.emeraldTop },
     );
+    this._crossPromoBtn = this._buildCrossPromoButton();
     this._rightIaaRail.addChild(
       this._rush10Btn,
       this._wheelBtn,
       this._multiTapBtn,
       this._autoTapBtn,
+      this._crossPromoBtn,
     );
 
     // 开发态极简 GM 调试胶囊（线上真机不可见）
@@ -835,6 +869,89 @@ export class HomeScene implements Scene {
         })();
       });
     }
+  }
+
+  /** 纯矢量高定酒红鎏金互推入口按钮（零外部贴图依赖，仅当 GameOS 远端规则激活时显式展示） */
+  private _buildCrossPromoButton(): PIXI.Container {
+    const wrap = new PIXI.Container();
+    wrap.visible = false;
+
+    const softShadow = new PIXI.Graphics()
+      .beginFill(0x2B180E, 0.18)
+      .drawEllipse(0, 21, 24, 6)
+      .endFill();
+
+    const medallion = new PIXI.Graphics();
+    medallion
+      .beginFill(JEWEL.goldDeep, 1)
+      .drawCircle(0, -4, 30)
+      .endFill()
+      .lineStyle(2.4, JEWEL.goldTop, 1)
+      .beginFill(0xB81D4D, 1)
+      .drawCircle(0, -7, 29)
+      .endFill()
+      .lineStyle(0)
+      .beginFill(0xFF7FA3, 0.36)
+      .drawEllipse(0, -17, 19, 9)
+      .endFill()
+      .lineStyle(1.1, 0xFFF5CC, 0.52)
+      .drawCircle(0, -7, 23.5);
+    drawDiamondStar(medallion, -22, -25, 4.5, JEWEL.goldTop, 0.95);
+
+    const icon = new PIXI.Graphics();
+    drawEditorialIcon(icon, 'gift', 32, 0xFFF7D6, 0xFFE469);
+    icon.position.set(0, -7);
+
+    const cornerBadgeBg = new PIXI.Graphics()
+      .lineStyle(1.8, 0xFFF7D6, 1)
+      .beginFill(JEWEL.goldTop, 1)
+      .drawCircle(23, -29, 11.5)
+      .endFill();
+    this._crossPromoBadgeTxt.anchor.set(0.5);
+    this._crossPromoBadgeTxt.position.set(23, -29.5);
+
+    this._crossPromoTitleTxt.anchor.set(0.5);
+    this._crossPromoTitleTxt.position.set(0, 33);
+
+    const pillBg = new PIXI.Graphics()
+      .lineStyle(1.2, 0xF2CE7E, 0.95)
+      .beginFill(0x4A1228, 0.92)
+      .drawRoundedRect(-36, 42, 72, 19, 9.5)
+      .endFill();
+    this._crossPromoSubTxt.anchor.set(0.5);
+    this._crossPromoSubTxt.position.set(0, 51.5);
+
+    wrap.addChild(
+      softShadow,
+      medallion,
+      icon,
+      cornerBadgeBg,
+      this._crossPromoBadgeTxt,
+      this._crossPromoTitleTxt,
+      pillBg,
+      this._crossPromoSubTxt,
+    );
+
+    wrap.hitArea = new PIXI.Rectangle(-44, -44, 88, 106);
+    wrap.eventMode = 'static';
+    wrap.cursor = 'pointer';
+    wrap.on('pointerdown', () => {
+      TweenManager.cancelTarget(wrap.scale);
+      wrap.scale.set(0.91);
+    });
+    const restore = (): void => {
+      TweenManager.to({ target: wrap.scale, props: { x: 1, y: 1 }, duration: 0.16, ease: Ease.easeOutBack });
+    };
+    wrap.on('pointerup', restore);
+    wrap.on('pointerupoutside', restore);
+    wrap.on('pointertap', (e: PIXI.FederatedPointerEvent) => {
+      e.stopPropagation();
+      AudioManager.play('ui_click');
+      if (this._activeMatrixRule) {
+        this._crossPromoModal.openWithRule(this._activeMatrixRule);
+      }
+    });
+    return wrap;
   }
 
   /** 底部操控台正上方：彩绘象牙金镶钻经营扩展带（研发 / 外勤 / 操盘，与底舱暖香槟风格浑然一体） */
@@ -1188,12 +1305,26 @@ export class HomeScene implements Scene {
     const leftTotalCount = leftBaseCount + (this._pendingEvent ? 1 : 0);
 
     // 右侧黄金 IAA 柱：核心 5 步后先亮【财神急单 / 收益转盘】，阶段 3（side_welfare）补齐【连点器 / 自动营业】
+    // 远端热更互推入口紧随右侧柱底部，仅在微信端且 GameOS 下发匹配规则时显式展示
+    const matrixRule = afterIntro
+      ? MatrixCrossPromoService.pickActiveRule(matrixProgressStage(save))
+      : null;
+    this._activeMatrixRule = matrixRule;
+    if (matrixRule) {
+      const shortTitle = (matrixRule.badge_text || '同厂新作').trim().slice(0, 4) || '同厂新作';
+      this._setTextFit(this._crossPromoTitleTxt, shortTitle, 78);
+      this._setTextFit(this._crossPromoSubTxt, matrixRule.gift_code ? '领口令' : '免下载', 64);
+      this._setTextFit(this._crossPromoBadgeTxt, matrixRule.gift_code ? '礼' : '荐');
+      MatrixCrossPromoService.markExposed(matrixRule);
+    }
+
     const rightVisible: PIXI.Container[] = [];
     const rightPairs: Array<[PIXI.Container | null, boolean]> = [
       [this._rush10Btn, showRetention],
       [this._wheelBtn, showRetention],
       [this._multiTapBtn, showBoosters],
       [this._autoTapBtn, showBoosters],
+      [this._crossPromoBtn, Boolean(matrixRule)],
     ];
     this._rightIaaRail.position.set(W - sideX, firstRowY);
     for (const [node, vis] of rightPairs) {

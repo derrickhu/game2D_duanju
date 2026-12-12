@@ -35,6 +35,8 @@ export const EVENT_NAMES = {
   PURCHASE_COMPLETE: 'purchase_complete',
   SHARE_APP_MESSAGE: 'share_app_message',
   SHARE_TIMELINE: 'share_timeline',
+  CROSS_PROMO_EXPOSE: 'cross_promo_expose',
+  CROSS_PROMO_CLICK: 'cross_promo_click',
 } as const;
 
 export type EventParamValue = string | number | boolean | null | undefined;
@@ -314,5 +316,38 @@ export const analytics = {
 
   trackShareTimeline(entryPoint: string, extra: AnalyticsParams = {}): void {
     track(EVENT_NAMES.SHARE_TIMELINE, { scene: entryPoint, entry_point: entryPoint, ...extra });
+  },
+
+  /** 工作室 15 游矩阵跨游互推曝光（对齐 GameOS 矩阵漏斗协议） */
+  trackCrossPromoExpose(params: {
+    targetGame: string;
+    slotId: string;
+    creativeId: string;
+  }): void {
+    track(EVENT_NAMES.CROSS_PROMO_EXPOSE, {
+      target_game: params.targetGame,
+      slot_id: params.slotId,
+      creative_id: params.creativeId,
+      from_game: BASE_GAME_KEY,
+    });
+  },
+
+  /** 工作室 15 游矩阵跨游互推点击（跳转前立即 flush，防切出小程序丢埋点） */
+  trackCrossPromoClick(params: {
+    targetGame: string;
+    slotId: string;
+    creativeId: string;
+    action: 'open_modal' | 'jump';
+  }): void {
+    track(EVENT_NAMES.CROSS_PROMO_CLICK, {
+      target_game: params.targetGame,
+      slot_id: params.slotId,
+      creative_id: params.creativeId,
+      action: params.action,
+      from_game: BASE_GAME_KEY,
+    });
+    if (params.action === 'jump') {
+      void flushAnalytics().catch(() => {});
+    }
   },
 };
